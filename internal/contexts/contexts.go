@@ -142,6 +142,10 @@ type Context struct {
 	// Products are the product services reachable from this context, keyed by
 	// product namespace.
 	Products map[string]Product `json:"products,omitempty"`
+	// CloudEnvironment names the WSO2 Cloud environment a Cloud context was
+	// written for, such as dev. Every login of the context reads that
+	// environment's file to record the Cloud products it has installed.
+	CloudEnvironment string `json:"cloudEnvironment,omitempty"`
 
 	// synthetic marks a context manufactured by the v1 compatibility read. It
 	// is never encodable.
@@ -178,6 +182,11 @@ type Login struct {
 	// ClientSecretVariable names the environment variable holding the client
 	// secret for the client-credentials kind. It is a name, never a value.
 	ClientSecretVariable string `json:"clientSecretVariable,omitempty"`
+	// ProductSessions says how a product with a session of its own at the
+	// login issuer gets it once the login session stands:
+	// ProductSessionsExchange (the default when empty) or
+	// ProductSessionsBrowser.
+	ProductSessions string `json:"productSessions,omitempty"`
 	// Product names the direct product the login authorization is run for.
 	// Written whenever the context reaches a direct product, so that adding a
 	// product which sorts earlier never moves the login from under the
@@ -228,6 +237,9 @@ type AccountAuth struct {
 	// IssuerID is the login block's issuerId. Schema version 3 has no such
 	// member, so it is never decoded from or encoded into one.
 	IssuerID string `json:"-"`
+	// ProductSessions is the login block's productSessions. Schema version 3
+	// has no such member.
+	ProductSessions string `json:"-"`
 	// CredentialVariable exists only on synthetic v1 contexts. Never encoded.
 	CredentialVariable string `json:"-"`
 }
@@ -247,6 +259,7 @@ func (c Context) Account() Account {
 			Provider:             c.Login.Provider,
 			Narrowing:            c.Login.Narrowing,
 			IssuerID:             c.Login.IssuerID,
+			ProductSessions:      c.Login.ProductSessions,
 			CredentialVariable:   c.credentialVariable,
 		},
 		Products:     c.Products,
@@ -267,7 +280,7 @@ func FromAccount(name string, account Account) Context {
 			Kind: account.Auth.Kind, Issuer: account.Auth.Issuer, ClientID: account.Auth.ClientID,
 			Tenant: account.Auth.Tenant, Provider: account.Auth.Provider, Narrowing: account.Auth.Narrowing,
 			ClientSecretVariable: account.Auth.ClientSecretVariable, Product: account.LoginProduct,
-			IssuerID: account.Auth.IssuerID,
+			IssuerID: account.Auth.IssuerID, ProductSessions: account.Auth.ProductSessions,
 		},
 		Products: account.Products,
 	}
@@ -276,6 +289,14 @@ func FromAccount(name string, account Account) Context {
 // Synthetic reports whether this context was manufactured by the v1
 // compatibility read. A synthetic context is readable but never written back.
 func (c Context) Synthetic() bool { return c.synthetic }
+
+// WSO2Cloud reports whether the context signs in to WSO2 Cloud, whose
+// identity provider is ThunderID. There a token exchange carries no
+// permission scopes, so a product descriptor's grant is set aside and each
+// product is authorized on its own at the login issuer (ADR 0022). Its
+// organization, when it records one, is the ThunderID organization unit its
+// sessions are signed in to (ADR 0024).
+func (c Context) WSO2Cloud() bool { return c.Type == TypeCloud && c.Login.Provider == ProviderThunder }
 
 // CredentialVariable is the environment variable a v1 context reads its
 // development credential from, and empty for every other context.
@@ -586,7 +607,7 @@ func (d Document) Migrated() (Migration, bool) {
 }
 
 func unknownContext(name string) problem.Problem {
-	return contextProblem("contexts.unknown_context",
+	return notFoundProblem("contexts.unknown_context",
 		fmt.Sprintf("no context named %q is configured", name),
 		"Run wso2 context list to see the configured contexts, then wso2 context use <name> "+
 			"to select one.")
@@ -606,7 +627,7 @@ func noContextSelected() problem.Problem {
 // recovery differs: there is no list to consult and nothing to select, so the
 // only way forward is to create a context.
 func noContextConfigured(name string) problem.Problem {
-	return contextProblem("contexts.unknown_context",
+	return notFoundProblem("contexts.unknown_context",
 		fmt.Sprintf("no context named %q is configured, and no contexts exist", name),
 		"Run wso2 context create <name> --login-product <product> --url <url>, "+
 			"wso2 context apply -f <file>, or wso2 login --url <issuer> --client-id <id> to create one.")
@@ -658,9 +679,16 @@ func (d Document) validate() error {
 }
 
 // validate proves one context is complete and consistent.
+var cloudEnvironmentName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,30}$`)
+
 func (c Context) validate() error {
 	if err := c.Account().validate(); err != nil {
 		return err
+	}
+	if c.CloudEnvironment != "" && !cloudEnvironmentName.MatchString(c.CloudEnvironment) {
+		return contextProblem("contexts.document_malformed",
+			fmt.Sprintf("the context %q names a cloudEnvironment that is not an environment name", c.Name),
+			"Set cloudEnvironment to a lowercase name such as dev or prod-us, or remove it.")
 	}
 	// Frozen defaults (ADR 0016): an interactive context that reaches a direct
 	// product names the one its login runs for. Without it the login would
@@ -699,6 +727,10 @@ func malformed(detail string) problem.Problem {
 	return contextProblem("contexts.document_malformed",
 		"the WSO2 CLI context document "+detail,
 		DefaultDocumentRecovery)
+}
+
+func notFoundProblem(code, message, recovery string) problem.Problem {
+	return problem.New(problem.CategoryNotFound, code, message).WithRecovery(recovery)
 }
 
 func contextProblem(code, message, recovery string) problem.Problem {

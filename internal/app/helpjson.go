@@ -20,10 +20,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"slices"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/wso2/wso2-cli/internal/modules"
 	"github.com/wso2/wso2-cli/internal/output"
 	"github.com/wso2/wso2-cli/internal/parsetree"
 	"github.com/wso2/wso2-cli/sdk/commandtree"
@@ -45,8 +47,8 @@ type helpDocument struct {
 	// with its path after the name.
 	Commands []helpCommand `json:"commands,omitempty"`
 	// Flags are the shell flags every shell command accepts, the persistent
-	// ones. A flag a shell command declares for itself, such as --output on
-	// a listing, is in that command's own flags.
+	// ones. A flag a shell command declares for itself, such as --context, is
+	// in that command's own flags.
 	Flags []helpFlag `json:"flags,omitempty"`
 	// Products are the product namespaces: every one this release knows a
 	// stable version of, marked installed or not, and every installed one
@@ -55,6 +57,9 @@ type helpDocument struct {
 	// Warnings say what the document could not read and so does not show,
 	// in the words the table form uses. Absent when it is complete.
 	Warnings []string `json:"warnings,omitempty"`
+	// Next is the commands a product's own page names in its Next line.
+	// Absent on every other page, as the line is.
+	Next []string `json:"next,omitempty"`
 }
 
 // helpProductDocument is one product namespace in the document.
@@ -79,8 +84,11 @@ type helpProductDocument struct {
 // helpCommand is one command, shell or product.
 type helpCommand struct {
 	// Path is the words after the shell's name that reach the command.
-	Path        []string `json:"path"`
-	Description string   `json:"description,omitempty"`
+	Path []string `json:"path"`
+	// Arguments is what the usage line names after the path: positional
+	// arguments in angle brackets, and any flag spelled out beside them.
+	Arguments   string `json:"arguments,omitempty"`
+	Description string `json:"description,omitempty"`
 	// Examples are runnable command lines, placeholders in angle brackets.
 	Examples []string `json:"examples,omitempty"`
 	// Runnable is false for a command that only groups the ones beneath it.
@@ -150,7 +158,8 @@ func (s Shell) shellCommandHelpDocument(command *cobra.Command) helpDocument {
 
 // productHelpDocument is one product, with the commands beneath the one asked
 // about: the whole declared tree when that is the namespace itself.
-func (s Shell) productHelpDocument(namespace string, declared parsetree.Tree, found commandtree.Command) helpDocument {
+func (s Shell) productHelpDocument(namespace string, declared parsetree.Tree, found commandtree.Command,
+	descriptor *modules.ProductDescriptor) helpDocument {
 	name := output.NameOf(s.Streams.Out)
 	entry := helpProductDocument{Namespace: namespace, Installed: true,
 		Commands: productCommandSubtree(namespace, declared, found, name),
@@ -161,7 +170,18 @@ func (s Shell) productHelpDocument(namespace string, declared parsetree.Tree, fo
 			entry.Description = product.summary
 		}
 	}
-	return helpDocument{Name: name, Products: []helpProductDocument{entry}}
+	document := helpDocument{Name: name, Products: []helpProductDocument{entry}}
+	if len(found.Path) == 0 {
+		// An example is a command as declared, which prose extraction could
+		// cut short at a value that reads as a word.
+		switch next, example := s.productNextStep(namespace, found, descriptor); {
+		case example != "":
+			document.Next = []string{output.Rename(example, name)}
+		case next != "":
+			document.Next = output.NextCommands(s.Streams.Out, next)
+		}
+	}
+	return document
 }
 
 // installedTrees reports the declared tree of every installed product whose
@@ -195,6 +215,7 @@ func productCommandSubtree(namespace string, declared parsetree.Tree, found comm
 		}
 		entry := helpCommand{
 			Path:         append([]string{namespace}, command.Path...),
+			Arguments:    command.Arguments,
 			Description:  output.Rename(command.Short, name),
 			Runnable:     command.Runnable,
 			Aliases:      command.Aliases,
@@ -222,6 +243,7 @@ func productCommandSubtree(namespace string, declared parsetree.Tree, found comm
 func shellCommandSubtree(command *cobra.Command, name string) []helpCommand {
 	entry := helpCommand{
 		Path:        shellCommandPath(command),
+		Arguments:   shellCommandArguments(command),
 		Description: output.Rename(command.Short, name),
 		Runnable:    command.Runnable(),
 		Aliases:     command.Aliases,
@@ -246,6 +268,11 @@ func shellCommandSubtree(command *cobra.Command, name string) []helpCommand {
 		commands = append(commands, shellCommandSubtree(child, name)...)
 	}
 	return commands
+}
+
+func shellCommandArguments(command *cobra.Command) string {
+	_, arguments, _ := strings.Cut(strings.TrimSpace(command.Use), " ")
+	return strings.TrimSpace(arguments)
 }
 
 // listedCommands are the commands a help page lists beneath one: the

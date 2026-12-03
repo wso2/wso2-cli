@@ -87,7 +87,10 @@ value. Groups that bind no handler are declared too, because the shell has to
 parse a path through them. Nothing is hand-written and there is no second schema.
 
 Two more things reach the declaration from the same tree, because the shell's
-help pages show them with no module launched. A command's `Example` is carried
+help pages show them with no module launched. What follows the name in a
+command's `Use` is declared as its `arguments` and shown on its usage line:
+write the positional arguments in angle brackets (`Use: "deploy <api-id>"`),
+so a reader sees what to type before a run refuses. A command's `Example` is carried
 verbatim: write one runnable line per command, placeholders in angle brackets
 (`wso2 apim api create -f <file> --project <id>`); on a group, the two or
 three lines a user most often wants beneath it; on the root, the line to run
@@ -96,7 +99,10 @@ marked with `cobra.MarkFlagRequired` is declared `required`: the shell marks
 it on the command's page, and `cobratree` refuses an invocation without it
 with `module.flag_required`, naming the flag and the command's example, before
 the handler runs. For a flag that takes an id, say in its usage which command
-lists the ids. A flag's default (pflag's `DefValue`, with `false`, `0`, `[]`
+lists the ids, and when a handler refuses a left-out positional id, name that
+list command first in the recovery (`Run wso2 apim api list to see the ids,
+then wso2 apim api deploy <api-id> --gateway-id <gateway-id>.`), so `next`
+leads with it. A flag's default (pflag's `DefValue`, with `false`, `0`, `[]`
 and the empty string left out) is declared too.
 
 `cobratree.ResultFields(command, names...)` declares the JSON members a
@@ -117,6 +123,28 @@ tree, which is a supported state.
 
 See [ADR 0013](../adr/0013-a-command-tree-is-parsed-only-from-the-local-receipt.md)
 for why the shell parses only from the local receipt and never from the catalog.
+
+#### A command that waits on its product
+
+The shell waits 30 seconds for a command's answer, counting only the module's
+own time, and then stops the module. A command that follows a build or a
+deployment until it finishes declares how long it needs instead:
+
+```go
+cobratree.WithTimeout(buildRunCommand, 15*time.Minute)
+```
+
+The value is rounded up to a whole second and carried in the declared tree as
+the command's `timeoutSeconds`, so it takes effect when the module is
+installed, and the shell reads it from the receipt like the rest of the tree.
+The shell holds every declaration to a ceiling of 30 minutes and tells the
+module the deadline it is held to in the invocation's policy. A command that
+declares nothing keeps the default.
+
+A module should stop waiting on its own before that deadline, with a result or
+a problem of its own, rather than be stopped mid-wait: a module that is stopped
+answers nothing, and the user sees a process failure instead of what the
+command knew.
 
 ## What a handler receives
 
@@ -162,6 +190,7 @@ type Context struct {
 	OrganizationID  string
 	Endpoint        string
 	GatewayEndpoint string
+	Project         string
 }
 ```
 
@@ -170,7 +199,11 @@ call, never that the module may: access still comes from the broker.
 `GatewayEndpoint` is the product's gateway URL when the context records one
 beside the product, and empty otherwise; a handler calls it with access asked
 for as `module.RecordGateway`. `OrganizationID` is empty when no context is
-selected.
+selected. `Project` is the project the context narrows to, set with
+`ws context create --project` or a context file's `project`, and empty when it
+names none. It is a default for a command that acts within a project: let a
+flag of the module's own override it. A shell older than the field sends none,
+so a module still needs that flag. In tests, set `testkit.Invocation.Context`.
 
 ### What a request deliberately does not carry
 
@@ -429,13 +462,16 @@ returned fails `Validate`.
 Returning a `Problem` is how a handler avoids `handler_failed` and gets a
 category and code of its own choosing.
 
-### The five categories, and the exit codes they map to
+### The eight categories, and the exit codes they map to
 
 | Category | Value | Exit code | Covers |
 | --- | --- | --- | --- |
 | `CategoryUsage` | `usage` | 64 | Invalid arguments, flags, or configuration |
+| `CategoryNotFound` | `not_found` | 66 | A named resource that does not exist |
+| `CategoryUnreachable` | `unreachable` | 68 | A product service or host that gave no answer |
 | `CategoryModuleTrust` | `module_trust` | 69 | Module integrity or compatibility failures |
 | `CategoryModuleProcess` | `module_process` | 70 | Protocol or module process failures |
+| `CategoryConflict` | `conflict` | 73 | A resource that already exists or refuses the change |
 | `CategoryProductService` | `product_service` | 75 | Failures reported by a product service |
 | `CategoryAuthPolicy` | `auth_policy` | 77 | Authentication and broker policy failures |
 
@@ -445,7 +481,11 @@ an unclassified failure is never mistaken for success.
 Choosing the category is the module author's one exit-code decision, and it is
 made by naming the class of failure rather than by picking a number. A product
 API that answered with an error is `product_service`; a user who typed the wrong
-flag is `usage`.
+flag is `usage`; an id the product does not hold is `not_found`, a name it
+already holds is `conflict`, and a deployment that gave no answer is
+`unreachable`. Those three need a shell that knows them (ADR 0023): an older
+shell reports them as 70, so a module that sends them should raise its minimum
+shell version.
 
 ## Testing a handler
 

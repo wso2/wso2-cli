@@ -18,6 +18,7 @@ package app_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -31,6 +32,7 @@ import (
 	"github.com/wso2/wso2-cli/internal/contexts"
 	"github.com/wso2/wso2-cli/internal/contexts/fixture"
 	"github.com/wso2/wso2-cli/internal/exit"
+	"github.com/wso2/wso2-cli/internal/output"
 )
 
 // credentialRef is the secure-store entry the login fixtures store under.
@@ -501,6 +503,44 @@ func TestLoginCompletesFromThePrintedURL(t *testing.T) {
 	}
 }
 
+// TestALoginWithNoTerminalStillWaitsOnTheBrowser proves a missing terminal is
+// not --no-input for a login: an agent runs the shell without one, prints the
+// authorization URL it finds on standard error for a person to open, and the
+// login completes. Only an explicit --no-input refuses it (TestLoginRefusals).
+func TestALoginWithNoTerminalStillWaitsOnTheBrowser(t *testing.T) {
+	if output.StdinIsTerminal() {
+		t.Skip("standard input is a terminal; this test needs one that is not")
+	}
+	keyring.MockInit()
+	issuer := fakeissuer.New(t, fakeissuer.Options{Audience: "reference-status"})
+	shell, out, _ := newLoginShell(t)
+	installLogin(t, shell, browserDoc(issuer.URL))
+	printed := &syncBuilder{}
+	shell.Streams.Err = printed
+	shell.OpenBrowser = func(string) error {
+		return errNoBrowser
+	}
+
+	codes := make(chan exit.Code, 1)
+	go func() { codes <- shell.Run([]string{"login", "--output", "json"}) }()
+
+	response, err := http.Get(waitForURL(t, printed))
+	if err != nil {
+		t.Fatalf("follow the printed URL: %v", err)
+	}
+	_ = response.Body.Close()
+
+	if code := <-codes; code != exit.OK {
+		t.Fatalf("a login with no terminal failed: exit %d, stderr %s", code, printed)
+	}
+	if !strings.Contains(printed.String(), issuer.URL+"/authorize") {
+		t.Errorf("the authorization URL is not on standard error:\n%s", printed)
+	}
+	if strings.Contains(out.String(), "/authorize") || !json.Valid(out.Bytes()) {
+		t.Errorf("standard output is not one JSON document free of the URL:\n%s", out)
+	}
+}
+
 // TestLoginSelectsTheContextNamedByTheFlag proves --context overrides the
 // default rather than merely being read: the default context would start a
 // browser login, and the named one has no login step at all.
@@ -597,8 +637,47 @@ func requireRefusal(t *testing.T, rendered, code string) {
 	if !strings.Contains(rendered, "("+code+")") {
 		t.Fatalf("expected the problem %q in:\n%s", code, rendered)
 	}
-	lines := strings.Split(strings.TrimRight(rendered, "\n"), "\n")
-	if len(lines) < 2 || strings.TrimSpace(lines[1]) == "" {
+	lines := strings.Fields(strings.SplitN(rendered, "\n", 2)[0])
+	if rest := strings.SplitN(rendered, "\n", 2); len(lines) == 0 || len(rest) < 2 || strings.TrimSpace(rest[1]) == "" {
 		t.Fatalf("the problem %q states no recovery:\n%s", code, rendered)
+	}
+}
+
+// The next step names the context a login acted on when a command without
+// --context would act on another.
+func TestLoginNamesTheContextInItsNextStepOnlyWhenItIsNotTheSelectedOne(t *testing.T) {
+	for name, tc := range map[string]struct {
+		args []string
+		want string
+	}{
+		"the selected context": {args: []string{"login"}, want: "Run `wso2 reference status` to see"},
+		"another context": {args: []string{"login", "--context", "acme-prod"},
+			want: "Run `wso2 reference status --context acme-prod` to see"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			keyring.MockInit()
+			issuer := fakeissuer.New(t, fakeissuer.Options{Audience: "reference-status"})
+			shell, out, errOut := newLoginShell(t)
+			document := browserDoc(issuer.URL)
+			prod := document.Contexts[0]
+			prod.Name, prod.CredentialRef = "acme-prod", credentialRef+"-prod"
+			document.Contexts = append(document.Contexts, prod)
+			installLogin(t, shell, document)
+			shell.OpenBrowser = func(authURL string) error {
+				go func() {
+					if response, err := http.Get(authURL); err == nil {
+						_ = response.Body.Close()
+					}
+				}()
+				return nil
+			}
+
+			if code := shell.Run(tc.args); code != exit.OK {
+				t.Fatalf("login failed: exit %d, stderr %s", code, errOut)
+			}
+			if !strings.Contains(out.String(), tc.want) {
+				t.Errorf("stdout = %q, want %q", out.String(), tc.want)
+			}
+		})
 	}
 }

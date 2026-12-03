@@ -59,6 +59,16 @@ var legalKinds = map[string]bool{
 	KindClientCredentials: true, KindPAT: true,
 }
 
+// How a product with a session of its own at the login issuer gets it.
+const (
+	// ProductSessionsExchange trades the login session's device secret for
+	// each product's session, with no browser.
+	ProductSessionsExchange = "exchange"
+	// ProductSessionsBrowser authorizes each product in the browser, chained
+	// in the login's one tab.
+	ProductSessionsBrowser = "browser"
+)
+
 // The identity providers a document may name.
 //
 // Naming one is how a document says what it points at, which is what the person
@@ -119,12 +129,12 @@ func Providers() []string {
 // an issuer on a WSO2-operated cloud host is TypeCloud, and anything else is
 // TypeOnprem, because a host WSO2 does not operate can only be self-hosted.
 //
-// The answer is descriptive today: the type member selects defaults and
-// wording, never structure (docs/reference/context-file.md), and no
-// logic in this repository branches on it beyond how the login report phrases
-// itself. The derivation exists so the document tells the truth about the
-// deployment kind — a login against Asgardeo must not record WSO2's own cloud
-// as an on-premises deployment.
+// The answer is mostly descriptive: the type member selects defaults and
+// wording (docs/reference/context-file.md). Beyond how the login report
+// phrases itself, the one branch on it is that a cloud context signing in
+// with thunder sets aside a product descriptor's grant. The derivation exists
+// so the document tells the truth about the deployment kind — a login against
+// Asgardeo must not record WSO2's own cloud as an on-premises deployment.
 //
 // Two zones are WSO2-operated clouds: asgardeo.io, where Asgardeo issuers live
 // on api.asgardeo.io, and cloud.wso2.com, where WSO2 Cloud serves its identity
@@ -233,14 +243,25 @@ func (a AccountAuth) Derivation() string {
 	return DerivationScopedRefresh
 }
 
+// ProductSessionMethod is how a product with a session of its own at the
+// login issuer gets it: the stated value, else the exchange.
+func (a AccountAuth) ProductSessionMethod() string {
+	if a.ProductSessions == "" {
+		return ProductSessionsExchange
+	}
+	return a.ProductSessions
+}
+
 // Product is one product service reachable under an identity.
 type Product struct {
 	// Endpoint is the product service's base URL, written as url.
 	Endpoint string `json:"url"`
 	// Audience is the token audience the product's services accept.
 	Audience string `json:"audience,omitempty"`
-	// Scopes are the permissions the shell may request for this product.
-	Scopes []string `json:"scopes,omitempty"`
+	// Scopes are the permissions the shell may request for this product. An
+	// empty list is kept as stated, apart from an absent one, so a context
+	// that asks for no scope on purpose says so.
+	Scopes []string `json:"scopes,omitzero"`
 	// Grant says how access for this product is obtained from the identity's
 	// session when the product's issuer is not the identity's. Absent, the
 	// session itself is narrowed to the product, as it always was.
@@ -295,7 +316,7 @@ type Gateway struct {
 	Audience string `json:"audience,omitempty"`
 	// Scopes are the API's own permissions, the scope set a gateway session
 	// is authorized for.
-	Scopes []string `json:"scopes,omitempty"`
+	Scopes []string `json:"scopes,omitzero"`
 }
 
 // GrantJWTBearer presents an identity token from the session to the product's
@@ -394,6 +415,10 @@ func (i Account) validate() error {
 		if !namePattern.MatchString(namespace) {
 			return malformed(fmt.Sprintf("declares an invalid product namespace on the %s", i.label()))
 		}
+		if namespace == PlatformKey && i.Type == TypeCloud {
+			return malformed(fmt.Sprintf("records a %q product on the %s; on a WSO2 Cloud context that "+
+				"name is the platform's, which the shell reaches by itself", PlatformKey, i.label()))
+		}
 		if err := i.Products[namespace].validate(i.label()); err != nil {
 			return err
 		}
@@ -419,19 +444,16 @@ func (i Account) validate() error {
 // A resource-bound derivation names the protected resource it binds to, and
 // takes that name from the product the module asks for. What follows is
 // refused here rather than at the end of a browser sign-in: a product that
-// names no audience leaves nothing to bind to, and an identity naming none at
-// all has nothing to name either. An identity may still record several direct
+// names no audience leaves nothing to bind to. An identity naming no product
+// at all is legal: its login names no resource, which a deployment with a
+// default resource server accepts and any other refuses at sign-in. An
+// identity may still record several direct
 // products — each becomes its own resource-bound session, the login's or a
 // sibling's, since the deployments this derivation serves accept only one
 // resource indicator per authorization, not one product per identity.
 func (i Account) validateDerivation() error {
 	if i.Auth.Derivation() != DerivationTokenResource {
 		return nil
-	}
-	if len(i.Products) == 0 {
-		return malformed(fmt.Sprintf(
-			"declares the %s against a deployment that binds a login to a product, "+
-				"and gives it none", i.label()))
 	}
 	for _, namespace := range slices.Sorted(maps.Keys(i.Products)) {
 		if !i.Products[namespace].Direct() {
@@ -500,8 +522,16 @@ func (a AccountAuth) validate(identity string) error {
 		return malformed(fmt.Sprintf(
 			"declares a derivation for the %s that this shell does not implement", identity))
 	}
+	if a.ProductSessions != "" && a.ProductSessions != ProductSessionsExchange &&
+		a.ProductSessions != ProductSessionsBrowser {
+		return malformed(fmt.Sprintf("declares product sessions for the %s that this shell does not "+
+			"implement; use %q or %q", identity, ProductSessionsExchange, ProductSessionsBrowser))
+	}
 	if !legalKinds[a.Kind] {
 		return malformed(fmt.Sprintf("declares an authentication kind for the %s that this shell does not read", identity))
+	}
+	if a.ProductSessions != "" && a.Kind != KindOAuthBrowser && a.Kind != KindOAuthDevice {
+		return malformed(fmt.Sprintf("declares product sessions on the %s, whose kind holds no session", identity))
 	}
 	switch a.Kind {
 	case KindOAuthBrowser, KindOAuthDevice:

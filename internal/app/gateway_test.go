@@ -44,6 +44,8 @@ const (
 func gatewayDoc(loginIssuer, productIssuer string) contexts.Document {
 	document := browserDoc(loginIssuer)
 	document.Contexts[0].Login.Provider = contexts.ProviderThunder
+	document.Contexts[0].Login.ProductSessions = contexts.ProductSessionsBrowser
+	document.Contexts[0].Organization = ""
 	document.Contexts[0].Login.Product = "iam"
 	document.Contexts[0].Products = map[string]contexts.Product{
 		"iam": {Endpoint: loginIssuer, Audience: "https://localhost:8090/mcp", Scopes: []string{"system"}},
@@ -130,12 +132,6 @@ func TestLoginEstablishesTheGatewaySessionBesideTheOthers(t *testing.T) {
 	shell, out, errOut := newLoginShell(t)
 	installLogin(t, shell, gatewayDoc(login.URL, product.URL))
 	followBrowser(&shell)
-	var opened []string
-	follow := shell.OpenBrowser
-	shell.OpenBrowser = func(authURL string) error {
-		opened = append(opened, authURL)
-		return follow(authURL)
-	}
 	if code := shell.Run([]string{"login"}); code != exit.OK {
 		t.Fatalf("login failed: exit %d, stderr %s", code, errOut)
 	}
@@ -151,13 +147,13 @@ func TestLoginEstablishesTheGatewaySessionBesideTheOthers(t *testing.T) {
 	if !hasField(out.String(), "Status", "logged in") {
 		t.Fatalf("the report does not say the login succeeded:\n%s", out)
 	}
-	if got := strings.Count(errOut.String(), "Opened the browser"); got != 3 {
-		t.Fatalf("opened the browser %d times, want 3:\n%s", got, errOut)
+	if got := strings.Count(errOut.String(), "Opened the browser"); got != 1 {
+		t.Fatalf("opened the browser %d times, want once for all three authorizations:\n%s", got, errOut)
 	}
-	if !slices.ContainsFunc(opened, func(authURL string) bool {
-		return strings.Contains(authURL, "resource="+url.QueryEscape(gatewayAudience))
+	if !slices.ContainsFunc(login.Authorizations(), func(query url.Values) bool {
+		return query.Get("resource") == gatewayAudience
 	}) {
-		t.Fatalf("the gateway authorization carried no resource indicator:\n%s", strings.Join(opened, "\n"))
+		t.Fatalf("the gateway authorization carried no resource indicator: %v", login.Authorizations())
 	}
 }
 
@@ -257,6 +253,7 @@ func TestWhoamiShowsTheGatewayRecordBesideTheManagementOne(t *testing.T) {
 	machine.Contexts[0].CredentialRef = ""
 	machine.Contexts[0].Login.ClientSecretVariable = "WSO2_CI_CLIENT_SECRET"
 	machine.Contexts[0].Login.Product = ""
+	machine.Contexts[0].Login.ProductSessions = ""
 	installLogin(t, shell, machine)
 	out.Reset()
 	if code := shell.Run([]string{"whoami"}); code != exit.OK {

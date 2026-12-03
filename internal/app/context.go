@@ -39,6 +39,7 @@ const (
 		"[--client-id <id>] [--provider <name>] [--use], or wso2 context create <name> " +
 		"--issuer <url> --client-id <id> [--issuer-id <id>] [--provider <name>] [--use]."
 	contextUseUsage     = "Run wso2 context use <name>."
+	contextUseMissing   = "Run wso2 context list to see the configured contexts, then wso2 context use <name>."
 	contextListUsage    = "Run wso2 context list [--output table|json]."
 	contextCurrentUsage = "Run wso2 context current [--output table|json]."
 	contextShowUsage    = "Run wso2 context show [--output table|json]."
@@ -84,10 +85,9 @@ func (s Shell) contextCommand() *cobra.Command {
 				WithRecovery(contextRecovery)
 		},
 	}
-	// The family renders a machine-readable result. It takes no family-wide
-	// --context: naming a context is what its own arguments do. The product
-	// subcommands are the one exception, and declare their own.
-	declareOutputFlag(command.PersistentFlags())
+	// The family takes no family-wide --context: naming a context is what its
+	// own arguments do. The product subcommands are the one exception, and
+	// declare their own.
 	command.AddCommand(s.contextCreateCommand(), s.contextProductCommand(), s.contextApplyCommand(),
 		s.contextUseCommand(), s.contextListCommand(), s.contextCurrentCommand(), s.contextShowCommand(),
 		s.contextRenameCommand(), s.contextDeleteCommand(), s.contextEditCommand(),
@@ -97,12 +97,19 @@ func (s Shell) contextCommand() *cobra.Command {
 
 func (s Shell) contextUseCommand() *cobra.Command {
 	return &cobra.Command{
-		Use:               "use <name>",
+		Use:               "use [<name>]",
 		ValidArgsFunction: s.completeFirstContextName,
-		Short:             "Select the context commands run against.",
-		Args:              exactlyOneArgument("the name of a configured context", contextUseUsage),
+		Short:             "Select the context commands run against, or pick one at a terminal.",
+		Args:              atMostOneArgument(contextUseUsage),
 		RunE: func(command *cobra.Command, args []string) error {
-			return s.contextUse(command, args[0])
+			if len(args) == 1 {
+				return s.contextUse(command, args[0])
+			}
+			name, err := s.pickContext(command)
+			if err != nil {
+				return err
+			}
+			return s.contextUse(command, name)
 		},
 	}
 }
@@ -148,13 +155,16 @@ func (s Shell) contextShowCommand() *cobra.Command {
 // class, which the command reference documents as a module that crashed. An
 // argument count a user got wrong is theirs to fix, and the class a script
 // branches on has to say so.
-func exactlyOneArgument(what, usage string) cobra.PositionalArgs {
+//
+// missing is the recovery when the argument is left out, which names the
+// command that lists the values it takes before the command itself.
+func exactlyOneArgument(what, missing, usage string) cobra.PositionalArgs {
 	return func(command *cobra.Command, args []string) error {
 		switch {
 		case len(args) == 0:
 			return problem.New(problem.CategoryUsage, "shell.missing_argument",
 				fmt.Sprintf("%s needs %s", command.CommandPath(), what)).
-				WithRecovery(usage)
+				WithRecovery(missing)
 		case len(args) > 1:
 			return problem.New(problem.CategoryUsage, "shell.unexpected_argument",
 				fmt.Sprintf("%s takes one argument, got %d", command.CommandPath(), len(args))).
@@ -165,13 +175,13 @@ func exactlyOneArgument(what, usage string) cobra.PositionalArgs {
 }
 
 // exactlyTwoArguments is exactlyOneArgument for a command that takes two.
-func exactlyTwoArguments(what, usage string) cobra.PositionalArgs {
+func exactlyTwoArguments(what, missing, usage string) cobra.PositionalArgs {
 	return func(command *cobra.Command, args []string) error {
 		switch {
 		case len(args) < 2:
 			return problem.New(problem.CategoryUsage, "shell.missing_argument",
 				fmt.Sprintf("%s needs %s", command.CommandPath(), what)).
-				WithRecovery(usage)
+				WithRecovery(missing)
 		case len(args) > 2:
 			return problem.New(problem.CategoryUsage, "shell.unexpected_argument",
 				fmt.Sprintf("%s takes two arguments, got %d", command.CommandPath(), len(args))).
@@ -218,6 +228,31 @@ func helpForBareFamily(command *cobra.Command) error {
 }
 
 // contextUse writes the selection and nothing else.
+// pickContext asks which context to select, for a wso2 context use that named
+// none. Where nothing may be asked it is the refusal a missing argument
+// always was.
+func (s Shell) pickContext(command *cobra.Command) (string, error) {
+	if may, _ := s.mayPrompt(false); !may {
+		return "", problem.New(problem.CategoryUsage, "shell.missing_argument",
+			fmt.Sprintf("%s needs the name of a configured context", command.CommandPath())).
+			WithRecovery(contextUseMissing)
+	}
+	root, err := s.stateRoot()
+	if err != nil {
+		return "", err
+	}
+	document, err := contexts.Load(root)
+	if err != nil {
+		return "", err
+	}
+	if len(document.Contexts) == 0 {
+		return "", problem.New(problem.CategoryUsage, "shell.no_context_configured",
+			"no context is configured to select").
+			WithRecovery(noContextRecovery)
+	}
+	return s.chooseContext(document)
+}
+
 func (s Shell) contextUse(command *cobra.Command, name string) error {
 	mode, err := s.shellOutputMode(command)
 	if err != nil {
@@ -243,7 +278,7 @@ func (s Shell) contextUse(command *cobra.Command, name string) error {
 		return s.explainWriteRefusal(root, err)
 	}
 	if mode == output.ModeJSON {
-		return encodeContextJSON(s.Streams.Out, contextSelection{Context: name})
+		return encodeJSON(s.Streams.Out, contextSelection{Context: name})
 	}
 	_, err = fmt.Fprintf(s.Streams.Out, "\nCommands now run against the %q context.\n", name)
 	return err
@@ -276,7 +311,7 @@ func (s Shell) contextList(command *cobra.Command) error {
 		})
 	}
 	if mode == output.ModeJSON {
-		return encodeContextJSON(s.Streams.Out, listing)
+		return encodeJSON(s.Streams.Out, listing)
 	}
 	// An unconfigured machine is a state, not a breakage, so it reports what to
 	// run rather than that nothing is there.
@@ -397,7 +432,7 @@ func (s Shell) contextShow(command *cobra.Command) error {
 	report.Notes = append(report.Notes, driftNotes(document, s.installedDescriptors())...)
 
 	if mode == output.ModeJSON {
-		return encodeContextJSON(s.Streams.Out, report)
+		return encodeJSON(s.Streams.Out, report)
 	}
 	return report.renderTable(s.Streams.Out)
 }
@@ -535,7 +570,7 @@ func (c contextDocumentReport) renderTable(w io.Writer) error {
 		return err
 	}
 	for _, note := range c.Notes {
-		if _, err := fmt.Fprintf(w, "\n%s\n", note); err != nil {
+		if _, err := fmt.Fprintf(w, "\n%s\n", output.Hint(w, note)); err != nil {
 			return err
 		}
 	}
@@ -610,7 +645,10 @@ type reportable interface {
 // renderContext writes one result as JSON or as a labelled field table.
 func renderContext(w io.Writer, mode output.Mode, value reportable) error {
 	if mode == output.ModeJSON {
-		return encodeContextJSON(w, value)
+		if stepper, ok := value.(nextStepper); ok {
+			return encodeJSONWithNext(w, value, stepper.next())
+		}
+		return encodeJSON(w, value)
 	}
 	if err := output.Fields(w, value.fields()); err != nil {
 		return err
@@ -627,13 +665,23 @@ type nextStepper interface {
 	next() string
 }
 
-// encodeContextJSON writes one result as an indented JSON document.
-func encodeContextJSON(w io.Writer, value any) error {
+// encodeJSON writes one result as an indented JSON document.
+func encodeJSON(w io.Writer, value any) error {
+	return encodeJSONWithNext(w, value, "")
+}
+
+// encodeJSONWithNext writes one result as an indented JSON document, with the
+// commands its next step names as a next member when it names any (ADR 0023).
+func encodeJSONWithNext(w io.Writer, value any, next string) error {
 	encoded, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
-		return fmt.Errorf("app: cannot encode the context result: %w", err)
+		return fmt.Errorf("app: cannot encode the result: %w", err)
 	}
-	_, err = fmt.Fprintf(w, "%s\n", output.RenameJSON(encoded, output.NameOf(w)))
+	document, err := output.WithNext(w, append(output.RenameJSON(encoded, output.NameOf(w)), '\n'), next)
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(document)
 	return err
 }
 
@@ -670,11 +718,11 @@ func declaresContext(document contexts.Document, name string) bool {
 
 // contextExists refuses to replace a context that is already there.
 func contextExists(name string) problem.Problem {
-	return problem.New(problem.CategoryUsage, "contexts.context_exists",
+	return problem.New(problem.CategoryConflict, "contexts.context_exists",
 		fmt.Sprintf("a context named %q is already configured", name)).
 		WithRecovery("Choose another name, or run wso2 context list to see what is configured. " +
-			"Creating a context never replaces one; wso2 context apply -f <file> replaces a context " +
-			"by name.")
+			"Creating a context never replaces one; to replace one by name, run " +
+			"wso2 context apply -f <file>.")
 }
 
 // selectionMark marks the row a command would run against.

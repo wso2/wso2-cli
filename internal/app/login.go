@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -75,12 +76,27 @@ type loginFlags struct {
 	// shell cannot invent one.
 	clientID string
 	noInput  bool
+	// cloudEnv is the WSO2 Cloud environment WSO2_CLOUD_ENV named, for a
+	// context that was already there; cloudPrepared says the login that wrote
+	// the context already installed and recorded its products.
+	cloudEnv      string
+	cloudPrepared bool
 	// only is --only <namespace>: authorize this one product's access instead
 	// of every access the identity records.
 	only string
 	// noProducts is --no-products: authorize the login session alone, and no
 	// product beside it.
 	noProducts bool
+	// device is --device: a context this login creates signs in with a
+	// device code. On a context that exists it must agree with its kind.
+	device bool
+	// cloudCreated says this login wrote the WSO2 Cloud context it signs in
+	// to, whose kind --device sets once the sign-in has succeeded.
+	cloudCreated bool
+	// chooseOrganization asks the provider to sign the person in again, where
+	// WSO2 Cloud offers its organization picker, and runs every authorization
+	// after the first in the organization that sign-in was issued in.
+	chooseOrganization bool
 }
 
 // login establishes the selected context's interactive session.
@@ -128,15 +144,69 @@ func (s Shell) login(flags loginFlags) error {
 			"wso2 login takes --client-id only with --url, which names the issuer the client is registered with").
 			WithRecovery(loginUsageRecovery)
 	}
+	// --device is checked against the context before a Cloud login installs
+	// or records anything for it, so a refusal changes nothing.
+	if selected, err := s.selection(flags.contextName); err == nil && !flags.cloudCreated {
+		if err := s.checkDeviceFlag(flags, selected.Context); err != nil {
+			return err
+		}
+	}
+	if err := s.prepareCloudLogin(flags); err != nil {
+		return err
+	}
 	selected, err := s.selection(flags.contextName)
 	if err != nil {
 		return err
 	}
 	outcome, err := s.establishAndStore(selected, flags)
+	var notAllowed oauthflow.DeviceGrantNotAllowed
+	if err != nil && flags.device && flags.cloudCreated && errors.As(err, &notAllowed) {
+		if restored := s.recordKind(selected.Context.Name, contexts.KindOAuthBrowser); restored != nil {
+			return errors.Join(err, restored)
+		}
+	}
 	if err != nil {
 		return err
 	}
-	return s.reportLogin(selected, outcome)
+	if err := s.reportLogin(selected, outcome); err != nil {
+		return err
+	}
+	return output.NextStep(s.Streams.Out, s.loginNext(selected, outcome))
+}
+
+// recordKind records how a context signs in.
+func (s Shell) recordKind(name, kind string) error {
+	root, err := s.stateRoot()
+	if err != nil {
+		return err
+	}
+	err = contexts.Update(root, func(document contexts.Document) (contexts.Document, error) {
+		found, ok := document.Find(name)
+		if !ok {
+			return document, nil
+		}
+		found.Login.Kind = kind
+		return document.Put(found), nil
+	})
+	if err != nil {
+		return s.explainWriteRefusal(root, err)
+	}
+	return nil
+}
+
+// checkDeviceFlag refuses --device on a context that signs in another way.
+// The context's kind is the setting; a flag that overrode it for one login
+// would leave the next one signing in differently with nothing to say why.
+func (s Shell) checkDeviceFlag(flags loginFlags, context contexts.Context) error {
+	if !flags.device || context.Login.Kind == contexts.KindOAuthDevice {
+		return nil
+	}
+	return problem.New(problem.CategoryUsage, "shell.invalid_argument",
+		fmt.Sprintf("--device asks for a device-code sign-in, and the %q context signs in with kind %s",
+			context.Name, context.Login.Kind)).
+		WithRecovery(fmt.Sprintf("Run wso2 context edit and set kind: oauth-device in the login of the %q "+
+			"context to sign in with a device code from now on, or, without --device, run wso2 login%s.",
+			context.Name, s.contextArgument(context.Name)))
 }
 
 // loginOutcome is what one wso2 login established: the first authorization's
@@ -148,6 +218,13 @@ func (s Shell) login(flags loginFlags) error {
 type loginOutcome struct {
 	first       oauthflow.Result
 	established []contexts.ProductAccess
+	// withheld are the scopes each established session asked for and was not
+	// granted, by session reference.
+	withheld map[string][]string
+	// exchanged says whether the context's exchanged records count as ready
+	// once the login session is: they run no authorization of their own, and
+	// a login narrowed with --only or --no-products did not ask about them.
+	exchanged bool
 }
 
 // establishAndStore runs every authorization this login is asked for and
@@ -189,13 +266,26 @@ func (s Shell) establishAndStore(selected contexts.Selection, flags loginFlags) 
 				"--client-secret-variable <VARIABLE>, where the variable holds the client secret.")
 	}
 
+	selected, err := s.settleProductSessions(selected)
+	if err != nil {
+		return loginOutcome{}, err
+	}
 	accesses, err := s.loginAccesses(selected, flags)
 	if err != nil {
 		return loginOutcome{}, err
 	}
-	var outcome loginOutcome
+	if err := s.endPlatformSession(selected, flags); err != nil {
+		return loginOutcome{}, err
+	}
+	// One tab serves every authorization this login opens in the browser.
+	tab := oauthflow.NewTab()
+	if flags.chooseOrganization {
+		tab = oauthflow.NewSignInTab()
+	}
+	defer tab.Close()
+	outcome := loginOutcome{withheld: map[string][]string{}, exchanged: flags.only == "" && !flags.noProducts}
 	for index, access := range accesses {
-		result, err := s.establishProduct(selected, access)
+		result, err := s.establishProduct(selected, access, tab)
 		if err != nil {
 			// The first access failing leaves nothing established yet, so
 			// there is nothing to report beside the error itself. A later
@@ -209,10 +299,82 @@ func (s Shell) establishAndStore(selected contexts.Selection, flags loginFlags) 
 		}
 		if index == 0 {
 			outcome.first = result
+			if flags.chooseOrganization && selected.Context.WSO2Cloud() {
+				chosen := issuedIn(result).ID
+				if chosen == "" {
+					return loginOutcome{}, problem.New(problem.CategoryAuthPolicy, "auth.organization_not_selected",
+						"the identity provider issued the sign-in in no organization").
+						WithRecovery("Run wso2 org use <organization-id>, or wso2 org use with no argument " +
+							"and choose an organization in the browser.")
+				}
+				// Pinned, so the rest cannot land in another organization
+				// unnoticed: checkIssuedIn refuses one that does.
+				selected.Context.Organization = chosen
+			}
 		}
 		outcome.established = append(outcome.established, access)
+		outcome.withheld[access.SessionRef] = withheldScopes(access, result)
 	}
 	return outcome, nil
+}
+
+// reportWithheldScopes says, on the diagnostic stream, which of the scopes an
+// authorization a command ran was not granted; a login names them on its
+// Products line instead. A provider such as ThunderID
+// answers a scope the user holds no role for by leaving it out of an
+// otherwise successful grant, and the login is not refused for it: the
+// product may serve commands that need only the rest. An issuer that states
+// no scopes at all says nothing either way, so nothing is reported.
+func (s Shell) reportWithheldScopes(access contexts.ProductAccess, result oauthflow.Result) {
+	withheld := withheldScopes(access, result)
+	if len(withheld) == 0 {
+		return
+	}
+	// Best effort, as reportPartialLogin: the login itself succeeded.
+	_, _ = fmt.Fprintf(s.Streams.Err, "The identity provider left out %s from %s, usually because "+
+		"this user's role does not carry them; commands that need them will be refused.\n",
+		strings.Join(withheld, ", "), withheldLabel(access))
+}
+
+// grantedScopes are the scopes an authorization issued, or nil when it
+// stated none.
+func grantedScopes(result oauthflow.Result) []string {
+	if result.Token == nil {
+		return nil
+	}
+	responseScope, stated := result.Token.Extra("scope").(string)
+	if granted := auth.GrantedScopes(responseScope, result.Token.AccessToken); granted != nil {
+		return granted
+	}
+	if stated {
+		// A response that states an empty scope granted none of them, which is
+		// not the same as one that says nothing.
+		return []string{}
+	}
+	return nil
+}
+
+// withheldScopes are the scopes access asked for that the authorization did
+// not grant, or nil when it granted them all or stated nothing.
+func withheldScopes(access contexts.ProductAccess, result oauthflow.Result) []string {
+	granted := grantedScopes(result)
+	if granted == nil {
+		return nil
+	}
+	var withheld []string
+	for _, scope := range access.Scopes {
+		if !slices.Contains(granted, scope) {
+			withheld = append(withheld, scope)
+		}
+	}
+	return withheld
+}
+
+func withheldLabel(access contexts.ProductAccess) string {
+	if access.Namespace == "" {
+		return "the login session"
+	}
+	return fmt.Sprintf("the %q product's session", access.Namespace)
 }
 
 // establishedLabel names one authorized access for a user-facing message: its
@@ -261,10 +423,47 @@ func extendIncompleteLoginRecovery(err error, established []contexts.ProductAcce
 	resume := fmt.Sprintf("Run wso2 login --only %s to retry just that product; "+
 		"the sessions already established are kept.", failed.Namespace)
 	recovery := sentence + " " + resume
+	// Retrying the product alone presents the same secret again; only a fresh
+	// sign-in or the setting helps, and the refusal already names both.
+	if reported.Code == deviceSecretUnavailableCode {
+		recovery = sentence
+	}
 	if reported.Recovery != "" {
 		recovery = reported.Recovery + " " + recovery
 	}
-	return reported.WithRecovery(recovery)
+	return withRecovery(err, reported, recovery)
+}
+
+// withRecovery is err with the problem it carries given another recovery.
+// The errors wrapped beside the problem are kept, so the diagnostic log still
+// names them.
+func withRecovery(err error, reported problem.Problem, recovery string) error {
+	updated := reported.WithRecovery(recovery)
+	causes := causesBeside(err)
+	if len(causes) == 0 {
+		return updated
+	}
+	return fmt.Errorf("%w: %w", updated, errors.Join(causes...))
+}
+
+// causesBeside are the errors wrapped alongside the problem in err's chain.
+func causesBeside(err error) []error {
+	if _, isProblem := err.(problem.Problem); isProblem {
+		return nil
+	}
+	switch wrapper := err.(type) {
+	case interface{ Unwrap() []error }:
+		var causes []error
+		for _, wrapped := range wrapper.Unwrap() {
+			if _, isProblem := wrapped.(problem.Problem); !isProblem {
+				causes = append(causes, wrapped)
+			}
+		}
+		return causes
+	case interface{ Unwrap() error }:
+		return causesBeside(wrapper.Unwrap())
+	}
+	return nil
 }
 
 // loginAccesses is what this login authorizes: every session by default, the
@@ -304,8 +503,33 @@ func (s Shell) loginAccesses(selected contexts.Selection, flags loginFlags) ([]c
 		if err := checkLoginAccessBinds(selected.Identity); err != nil {
 			return nil, err
 		}
-		return selected.Identity.Accesses(), nil
+		return withoutPlatform(selected.Identity, selected.Identity.Accesses()), nil
 	}
+}
+
+// withoutPlatform drops a WSO2 Cloud context's platform access, which the
+// first project command establishes instead, so a login authorizes nothing a
+// user who never touches projects would need.
+func withoutPlatform(identity contexts.Account, accesses []contexts.ProductAccess) []contexts.ProductAccess {
+	return slices.DeleteFunc(accesses, func(access contexts.ProductAccess) bool {
+		return identity.IsPlatform(access.Namespace)
+	})
+}
+
+// endPlatformSession ends the platform session a full login leaves behind:
+// the next project command establishes it again from this sign-in, for the
+// user and the role it carries now.
+func (s Shell) endPlatformSession(selected contexts.Selection, flags loginFlags) error {
+	platform, found := selected.Identity.PlatformAccess()
+	if !found || flags.only != "" {
+		return nil
+	}
+	root, err := s.stateRoot()
+	if err != nil {
+		return err
+	}
+	_, err = s.endSession(session.Store{StateRoot: root}, platform)
+	return err
 }
 
 // withoutExchanged drops the records a login has no authorization to run.
@@ -368,12 +592,20 @@ func checkDerivedResource(identity contexts.Account, access contexts.ProductAcce
 // It is what Accesses' every entry runs through, whether that entry is the
 // login session or a further product: each is one authorization and one
 // stored session, and nothing here needs to know which.
-func (s Shell) establishProduct(selected contexts.Selection, access contexts.ProductAccess) (oauthflow.Result, error) {
-	if err := checkDerivedResource(selected.Identity, access); err != nil {
-		return oauthflow.Result{}, err
+func (s Shell) establishProduct(selected contexts.Selection, access contexts.ProductAccess,
+	tab *oauthflow.Tab) (oauthflow.Result, error) {
+	result, established, err := s.establishFromDeviceSecret(selected, access)
+	if err != nil || established {
+		return result, err
 	}
-	root, err := s.stateRoot()
-	if err != nil {
+	return s.establishThroughBrowser(selected, access, tab)
+}
+
+// establishThroughBrowser runs one authorization in the browser and stores
+// the session it produced.
+func (s Shell) establishThroughBrowser(selected contexts.Selection, access contexts.ProductAccess,
+	tab *oauthflow.Tab) (oauthflow.Result, error) {
+	if err := checkDerivedResource(selected.Identity, access); err != nil {
 		return oauthflow.Result{}, err
 	}
 	// Recorded before the flow starts, because the commonest login failure is a
@@ -391,7 +623,7 @@ func (s Shell) establishProduct(selected contexts.Selection, access contexts.Pro
 		"client_id", access.ClientID,
 		"scopes", strings.Join(access.Scopes, " "),
 		"resource", access.Resource)
-	result, err := s.establishSession(selected, access)
+	result, err := s.establishSession(selected, access, tab)
 	if err != nil {
 		return oauthflow.Result{}, err
 	}
@@ -405,13 +637,82 @@ func (s Shell) establishProduct(selected contexts.Selection, access contexts.Pro
 				"then run wso2 login again.")
 	}
 
+	if err := checkIssuedIn(selected.Context, result); err != nil {
+		s.revokeUnused(access, result)
+		return oauthflow.Result{}, err
+	}
+	if signsInWithDeviceCode(selected.Identity, access) {
+		if err := s.checkConfirmedIn(selected.Context, result); err != nil {
+			s.revokeUnused(access, result)
+			return oauthflow.Result{}, err
+		}
+	}
 	// The token itself is never logged, here or anywhere: what a reader needs
 	// is that the issuer answered and when the access it granted runs out.
 	s.log.Debug("the login completed",
 		"subject", result.Subject,
 		"access_expires_at", result.Token.Expiry.UTC().Format(time.RFC3339),
 		"credential_ref", access.SessionRef)
+	establishedBy := ""
+	if signsInWithDeviceCode(selected.Identity, access) {
+		establishedBy = session.EstablishedByDeviceCode
+		if err := s.noticeUnnamedSignIn(selected.Identity, result); err != nil {
+			return oauthflow.Result{}, err
+		}
+	}
+	return result, s.storeSession(access, result, establishedBy)
+}
 
+// unnamedSignInNotice is said once when a device-code sign-in at ThunderID
+// names neither the user nor the organization it is in.
+const unnamedSignInNotice = "The sign-in service didn't say who you are or which organization you're in, " +
+	"so some details may not show."
+
+// noticeUnnamedSignIn says unnamedSignInNotice when a device-code sign-in at
+// ThunderID names no email or name, or no organization, as its device grant
+// does today (thunder-id/thunderid#6991). The sign-in still counts.
+func (s Shell) noticeUnnamedSignIn(identity contexts.Account, result oauthflow.Result) error {
+	if !signsInAtThunderID(identity) {
+		return nil
+	}
+	noUser, noOrganization := result.Email == "" && result.Name == "", issuedIn(result).ID == ""
+	if !noUser && !noOrganization {
+		return nil
+	}
+	var missing []string
+	if result.Email == "" {
+		missing = append(missing, "email")
+	}
+	if result.Name == "" {
+		missing = append(missing, "name")
+	}
+	if noOrganization {
+		missing = append(missing, "ouId")
+	}
+	s.log.Debug("the device-code sign-in named no user or organization",
+		"missing_claims", strings.Join(missing, " "), "see", "thunder-id/thunderid#6991")
+	_, err := fmt.Fprintln(s.Streams.Err, unnamedSignInNotice)
+	return err
+}
+
+// signsInWithDeviceCode reports whether access is authorized by a device
+// code. At ThunderID that is the sign-in alone on a device-code context: its
+// other products follow the productSessions setting, which has no device-code
+// value. Elsewhere every authorization of such a context is one.
+func signsInWithDeviceCode(identity contexts.Account, access contexts.ProductAccess) bool {
+	if identity.Auth.Kind != contexts.KindOAuthDevice {
+		return false
+	}
+	return !signsInAtThunderID(identity) || access.SessionRef == identity.LoginAccess().SessionRef
+}
+
+// storeSession stores what one authorization produced as access's session,
+// with the scopes it was granted.
+func (s Shell) storeSession(access contexts.ProductAccess, result oauthflow.Result, establishedBy string) error {
+	root, err := s.stateRoot()
+	if err != nil {
+		return err
+	}
 	store := session.Store{StateRoot: root}
 	// The refresh token's own lifetime, when the token response discloses one
 	// as refresh_token_expires_in, read through the same rule
@@ -441,12 +742,15 @@ func (s Shell) establishProduct(selected contexts.Selection, access contexts.Pro
 			Resource:         access.Resource,
 			Audience:         access.Audience,
 			Bound:            true,
+			Granted:          grantedScopes(result),
+			DeviceSecret:     result.DeviceSecret,
+			// The secret is stored as returned and its expiry read without
+			// verifying it: only the provider that signed it ever checks it.
+			DeviceSecretExpiresAt: auth.DeviceSecretExpiry(result.DeviceSecret),
+			EstablishedBy:         establishedBy,
 		})
 	})
-	if err != nil {
-		return oauthflow.Result{}, err
-	}
-	return result, nil
+	return err
 }
 
 // establishSession runs the login mode the selected account's kind names, for
@@ -458,8 +762,9 @@ func (s Shell) establishProduct(selected contexts.Selection, access contexts.Pro
 // result, so a user who redirects standard output still sees the URL or the
 // code the login cannot finish without, and the result stream carries only the
 // report.
-func (s Shell) establishSession(selected contexts.Selection, access contexts.ProductAccess) (oauthflow.Result, error) {
-	if selected.Identity.Auth.Kind == contexts.KindOAuthDevice {
+func (s Shell) establishSession(selected contexts.Selection, access contexts.ProductAccess,
+	tab *oauthflow.Tab) (oauthflow.Result, error) {
+	if signsInWithDeviceCode(selected.Identity, access) {
 		// A longer deadline than the browser login's, because a longer errand:
 		// the person has to reach another device, open a browser on it, and
 		// type a code, where a browser login's user is already looking at the
@@ -467,51 +772,145 @@ func (s Shell) establishSession(selected contexts.Selection, access contexts.Pro
 		// almost always to something shorter.
 		ctx, cancel := context.WithTimeout(context.Background(), deviceLoginDeadline)
 		defer cancel()
-		// No resource indicator here, and that is not an oversight. The only
-		// deployment this shell knows that decides the audience at
-		// authorization time is Thunder, and Thunder registers no device grant
-		// at all — so a device identity against such a deployment is refused at
-		// discovery, before an indicator could matter. A deployment that
-		// requires one and offers a device grant would need this branch to
-		// carry it too.
+		// No organization: ThunderID serves the device grant only at its
+		// plain endpoints, so the sign-in lands where the verification page
+		// takes the person, and checkIssuedIn holds it to the context's.
 		return oauthflow.DeviceLogin{
-			Issuer:   access.Issuer,
-			IssuerID: access.IssuerID,
-			ClientID: access.ClientID,
-			Scopes:   access.Scopes,
-			Out:      s.Streams.Err,
+			Issuer:    access.Issuer,
+			IssuerID:  access.IssuerID,
+			ClientID:  access.ClientID,
+			Scopes:    access.Scopes,
+			Resource:  access.Resource,
+			DeviceSSO: asksForDeviceSecret(selected.Identity, access),
+			Out:       s.Streams.Err,
+			Log:       s.log,
 		}.Run(ctx)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), loginDeadline)
 	defer cancel()
 	return oauthflow.Login{
-		Issuer:      access.Issuer,
-		IssuerID:    access.IssuerID,
-		ClientID:    access.ClientID,
-		Scopes:      access.Scopes,
-		Resource:    access.Resource,
-		Label:       access.Namespace,
-		OpenBrowser: s.OpenBrowser,
-		Out:         s.Streams.Err,
+		Issuer:       access.Issuer,
+		IssuerID:     access.IssuerID,
+		ClientID:     access.ClientID,
+		Scopes:       access.Scopes,
+		Resource:     access.Resource,
+		Label:        access.Namespace,
+		DeviceSSO:    asksForDeviceSecret(selected.Identity, access),
+		Organization: cloudOrganization(selected.Context),
+		Tab:          tab,
+		OpenBrowser:  s.OpenBrowser,
+		Out:          s.Streams.Err,
 	}.Run(ctx)
 }
 
 // reportLogin states which context the login was for, who it proved you are,
-// and that you are now logged in. What each product was reached by is wso2
-// whoami -o json's to say; the login keeps to the three facts a person asks.
+// the organization it was issued in, which products are ready, and that you
+// are now logged in. What each product was reached by is wso2 whoami -o
+// json's to say.
 //
-// Every value here came out of a verified identity token or the context
-// document. None of it is token material, and there is deliberately nothing in
-// the report a caller could authenticate with.
+// Every value here came out of a verified identity token, the token response
+// or the context document. None of it is token material.
 func (s Shell) reportLogin(selected contexts.Selection, outcome loginOutcome) error {
 	if _, err := fmt.Fprintln(s.Streams.Out); err != nil {
 		return err
 	}
-	return output.Fields(s.Streams.Out, [][2]string{
+	fields := [][2]string{
 		{"Context", selected.Context.Name},
 		{"Email", signedInAs(outcome.first.Email, outcome.first.Name, outcome.first.Subject)},
-		{"Status", "logged in"},
-	})
+	}
+	if organization := issuedIn(outcome.first); !organization.IsZero() {
+		fields = append(fields, [2]string{"Organization", organization.Label()})
+	}
+	products := "none"
+	if ready := readyProducts(selected.Identity, outcome); len(ready) > 0 {
+		labels := make([]string, len(ready))
+		for i, product := range ready {
+			labels[i] = product.label()
+		}
+		products = strings.Join(labels, ", ")
+	}
+	fields = append(fields, [2]string{"Products", products}, [2]string{"Status", "logged in"})
+	return output.Fields(s.Streams.Out, fields)
+}
+
+// loginNext names the command that moves a person on from the login: the
+// first ready product's status, or how to add a product when none is.
+func (s Shell) loginNext(selected contexts.Selection, outcome loginOutcome) string {
+	flag := s.contextFlag(selected.Context.Name)
+	if ready := readyProducts(selected.Identity, outcome); len(ready) > 0 {
+		return "Run wso2 " + ready[0].namespace + " status" + flag + " to see what to run first."
+	}
+	if len(selected.Identity.Products) > 0 {
+		return "Run wso2 login" + flag + " to authorize the products the context records."
+	}
+	if selected.Context.WSO2Cloud() {
+		return "Run wso2 product install <product>, then wso2 login" + flag + " to record it on this context."
+	}
+	return "Run wso2 context product add <product> --url <url>" + flag + " to record where a product runs."
+}
+
+// contextFlag is the --context a next step needs to act on the named
+// context: none when a command without one already does.
+func (s Shell) contextFlag(name string) string {
+	if current, err := s.selection(""); err == nil && current.Context.Name == name {
+		return ""
+	}
+	return " --context " + name
+}
+
+// readyProduct is one product a login left ready, with the scopes it asked
+// for and was not granted.
+type readyProduct struct {
+	namespace string
+	withheld  []string
+}
+
+func (p readyProduct) label() string {
+	if len(p.withheld) == 0 {
+		return p.namespace
+	}
+	return p.namespace + " (without " + strings.Join(p.withheld, ", ") + ")"
+}
+
+// readyProducts are the products the context records whose session this login
+// established, or which are reached through the login session it established,
+// in the order the context records them. A gateway record counts toward its
+// product.
+func readyProducts(identity contexts.Account, outcome loginOutcome) []readyProduct {
+	established := map[string]bool{}
+	for _, access := range outcome.established {
+		established[access.SessionRef] = true
+	}
+	loginReady := established[identity.LoginAccess().SessionRef]
+	var ready []readyProduct
+	index := map[string]int{}
+	for _, key := range identity.RecordKeys() {
+		access, ok := identity.Access(key)
+		if !ok {
+			continue
+		}
+		reached := established[access.SessionRef] ||
+			(access.Strategy == contexts.StrategyExchanged && loginReady && outcome.exchanged)
+		if !reached {
+			continue
+		}
+		namespace := key
+		if product, gateway := contexts.SplitGatewayKey(key); gateway {
+			namespace = product
+		}
+		at, seen := index[namespace]
+		if !seen {
+			at = len(ready)
+			index[namespace] = at
+			ready = append(ready, readyProduct{namespace: namespace})
+		}
+		for _, scope := range outcome.withheld[access.SessionRef] {
+			if !slices.Contains(ready[at].withheld, scope) {
+				ready[at].withheld = append(ready[at].withheld, scope)
+			}
+		}
+	}
+	return ready
 }
 
 // signedInAs names the signed-in person in one value: the email when the

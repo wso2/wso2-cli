@@ -56,6 +56,10 @@ const TerminationGrace = 2 * time.Second
 // shell memory.
 const DefaultDiagnosticLimit = 8 << 10
 
+// DebugDiagnosticLimit is the same bound while diagnostics are on, when a
+// module's standard error carries its log rather than the odd warning.
+const DebugDiagnosticLimit = 256 << 10
+
 // MaxAccessRequests is how many times one invocation may ask the broker for
 // access before the shell treats the module as looping rather than working.
 //
@@ -116,6 +120,9 @@ type InvocationContext struct {
 	// GatewayEndpoint is the product's gateway, when the identity records
 	// one beside the product. A location like Endpoint, and empty otherwise.
 	GatewayEndpoint string
+	// Project is the project the context narrows to within the
+	// organization, empty when it names none.
+	Project string
 }
 
 // Invocation is one product command as the shell resolved it.
@@ -139,13 +146,23 @@ type Invocation struct {
 	Timeout time.Duration
 }
 
-// timeout reports the deadline in force, applying the shell default. The module
-// is told the same value it will actually be held to.
+// MaxTimeout is the longest a module command may declare it needs. A command
+// that waits on the product declares more than DefaultTimeout; none is
+// trusted with an unbounded wait, because the shell holds the terminal and
+// the module's process for as long as it lasts.
+const MaxTimeout = 30 * time.Minute
+
+// timeout reports the deadline in force, applying the shell default and
+// ceiling. The module is told the same value it will actually be held to.
 func (i Invocation) timeout() time.Duration {
-	if i.Timeout <= 0 {
+	switch {
+	case i.Timeout <= 0:
 		return DefaultTimeout
+	case i.Timeout > MaxTimeout:
+		return MaxTimeout
+	default:
+		return i.Timeout
 	}
-	return i.Timeout
 }
 
 // Outcome is the single terminal message a module returned.

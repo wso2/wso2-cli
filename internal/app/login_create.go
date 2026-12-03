@@ -23,6 +23,7 @@ import (
 
 	"github.com/wso2/wso2-cli/internal/auth/oauthflow"
 	"github.com/wso2/wso2-cli/internal/contexts"
+	"github.com/wso2/wso2-cli/internal/output"
 	"github.com/wso2/wso2-cli/internal/wizard"
 	"github.com/wso2/wso2-cli/sdk/problem"
 )
@@ -72,8 +73,11 @@ func (s Shell) loginCreating(flags loginFlags) error {
 	// costs the user a refusal instead of a browser round trip they then find
 	// out was pointless. The write repeats the check against the document it
 	// actually holds the lock on, which is the answer that decides anything.
-	selected, err := planLogin(document, name, flags.issuer, clientID)
+	selected, err := planLoginFor(document, name, flags, clientID)
 	if err != nil {
+		return err
+	}
+	if err := s.checkDeviceFlag(flags, selected.Context); err != nil {
 		return err
 	}
 	// Asked for the same reason, and with more at stake: a document this shell
@@ -101,7 +105,7 @@ func (s Shell) loginCreating(flags loginFlags) error {
 
 	written := loginWrite{Context: name, Assigned: assigned}
 	err = contexts.Update(root, func(document contexts.Document) (contexts.Document, error) {
-		planned, err := planLogin(document, name, flags.issuer, clientID)
+		planned, err := planLoginFor(document, name, flags, clientID)
 		if err != nil {
 			return document, err
 		}
@@ -138,7 +142,14 @@ func (s Shell) loginCreating(flags loginFlags) error {
 	if err := s.reportLogin(selected, result); err != nil {
 		return err
 	}
-	return s.reportLoginWrite(written, selected.Identity)
+	if err := s.reportLoginWrite(written, selected.Identity); err != nil {
+		return err
+	}
+	if len(selected.Identity.Products) == 0 {
+		// reportLoginWrite has just named the command that records one.
+		return nil
+	}
+	return output.NextStep(s.Streams.Out, s.loginNext(selected, result))
 }
 
 // explainUnboundLogin words the way out of a creating login an issuer refused
@@ -254,6 +265,19 @@ func refuseNonIssuerURL(issuer string) error {
 	return nil
 }
 
+// planLoginFor is planLogin for this login's flags: a context it creates signs
+// in by device code when --device asks for one.
+func planLoginFor(document contexts.Document, name string, flags loginFlags,
+	clientID string) (contexts.Selection, error) {
+	selected, err := planLogin(document, name, flags.issuer, clientID)
+	if err != nil || !flags.device || declaresContext(document, name) {
+		return selected, err
+	}
+	selected.Context.Login.Kind = contexts.KindOAuthDevice
+	selected.Identity = selected.Context.Account()
+	return selected, nil
+}
+
 // planLogin resolves what this login authenticates as, and refuses a name that
 // is already something else.
 //
@@ -304,7 +328,7 @@ func planLogin(document contexts.Document, name, issuer, clientID string) (conte
 // it. The message names both values because a user who typed one of them is
 // looking at half the answer.
 func identityDiffers(name, field, declared, asked string) problem.Problem {
-	return problem.New(problem.CategoryUsage, "contexts.context_exists",
+	return problem.New(problem.CategoryConflict, "contexts.context_exists",
 		fmt.Sprintf("the context %q already logs in against the %s %q, not %q",
 			name, field, declared, asked)).
 		WithRecovery("Log in under another name with --context <name>. " +

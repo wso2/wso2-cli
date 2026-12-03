@@ -134,6 +134,18 @@ type Options struct {
 	// server has to accept, binding the token to an organization through the
 	// issuer it trusts rather than through a claim.
 	OrganizationClaim string
+	// OrganizationUnits are the ThunderID organizations this user belongs
+	// to. The first is the one the browser session is in; an authorization
+	// at /ou/{id}/authorize is issued in the one it names, as WSO2 Cloud was
+	// measured doing. Each token carries its organization's ouId, ouName and
+	// ouHandle claims. Empty, no token carries them.
+	OrganizationUnits []OrganizationUnit
+	// ChosenOrganizationUnit is the id of the organization the person picks
+	// when an authorization at the root endpoint asks them to sign in again
+	// with prompt=login, as ThunderID's organization picker lets them.
+	// Empty, the sign-in stays in the browser session's organization; an id
+	// none of OrganizationUnits carries issues tokens naming no organization.
+	ChosenOrganizationUnit string
 	// Name, GivenName, and FamilyName are the OIDC standard name claims minted
 	// into the identity token when set, modeling the claims ThunderID's
 	// identity token carries alongside email. All three are empty by default:
@@ -158,6 +170,24 @@ type Options struct {
 	// resource server that was never registered — the same OAuth error as a
 	// request that named none, arriving for the opposite reason.
 	RegisteredResource string
+	// WithheldScopes are permissions this user holds no role for. An
+	// authorization asking for one answers 200 with it left out of the issued
+	// token, as ThunderID was measured doing on 2026-11-13.
+	WithheldScopes []string
+	// DeviceSSO models ThunderID's device secret, as measured on 2026-11-13:
+	// discovery lists the device_sso scope, an authorization that asks for it
+	// is answered with a device_secret describing the browser session it
+	// started, and a token exchange presenting that secret is answered as a
+	// fresh authorization bound to the resource it names.
+	DeviceSSO bool
+	// ReusedBrowserSession models a sign-in that found a browser session
+	// already there: ThunderID then issues no device secret, whatever was
+	// asked for.
+	ReusedBrowserSession bool
+	// SilentRefusal is the error an authorization asking for prompt=none is
+	// answered with, as a provider with no sign-on to reuse answers
+	// login_required. Empty approves a silent authorization like any other.
+	SilentRefusal string
 	// RotateRefreshTokens issues a new refresh token on every refresh,
 	// invalidating the one presented.
 	RotateRefreshTokens bool
@@ -258,6 +288,13 @@ type Options struct {
 	// Whether Asgardeo and Identity Server return one from this grant is not
 	// measured, so both answers are modeled rather than assumed. See issue #42.
 	OmitDeviceIDToken bool
+	// DeviceWithoutUserAttributes answers the device grant with tokens that
+	// name the subject alone: no email, name or organization unit, as
+	// ThunderID's device grant does (thunder-id/thunderid#6991).
+	DeviceWithoutUserAttributes bool
+	// ScopesSupportedNotAList advertises scopes_supported as a single string
+	// instead of a list, which a client must not read as "none offered".
+	ScopesSupportedNotAList bool
 	// OmitDeviceRefreshToken answers the device grant without a refresh token,
 	// modeling an application that was never granted offline access. A session
 	// is a refresh token, so this is the answer that produces a login with
@@ -268,6 +305,10 @@ type Options struct {
 	// commonest real cause of a token that will not verify: a context document
 	// whose client identifier is not the one the deployment signed in.
 	DeviceIDTokenAudience string
+	// DeviceUnauthorizedClient answers every device authorization request with
+	// unauthorized_client, as ThunderID does for a client whose registration
+	// does not list the device grant.
+	DeviceUnauthorizedClient bool
 
 	// TrustedIssuer makes this issuer a target of the JWT bearer grant: it
 	// accepts as an assertion any identity token that issuer minted, when the
@@ -286,10 +327,17 @@ type Options struct {
 	BearerScopeMode string
 }
 
+// OrganizationUnit is one ThunderID organization.
+type OrganizationUnit struct {
+	ID, Name, Handle string
+}
+
 // Issuer is one running fake issuer. Its URL doubles as the issuer identifier
 // unless Options.IssuerIdentifier names another.
 type Issuer struct {
 	URL string
+
+	discoveryRequests int
 
 	opts   Options
 	key    *rsa.PrivateKey
@@ -313,11 +361,21 @@ type Issuer struct {
 	// map iteration order could not name "most recent" if a test ever started
 	// two authorizations.
 	lastDeviceCode string
+	// deviceAuthorizations records every device authorization request's form,
+	// in order.
+	deviceAuthorizations []url.Values
 	// refuseExchange makes the exchange grant answer unauthorized_client, as
 	// an issuer does for a client the grant is not registered on.
 	refuseExchange bool
 	// onRevoke runs once, the first time the revocation endpoint is reached.
 	onRevoke func()
+	// deviceSecrets are the device secrets issued, each live until the
+	// browser session it describes ends.
+	deviceSecrets map[string]deviceSecretRecord
+	// authorizations records every authorization request's query, in order,
+	// and authorizationPaths the path each one arrived at.
+	authorizations     []url.Values
+	authorizationPaths []string
 }
 
 type codeGrant struct {
@@ -327,6 +385,7 @@ type codeGrant struct {
 	nonce       string
 	clientID    string
 	resource    string
+	ou          *OrganizationUnit
 }
 
 // refreshRecord is what a refresh token may renew: the permissions it was
@@ -339,6 +398,7 @@ type codeGrant struct {
 type refreshRecord struct {
 	scopes   []string
 	resource string
+	ou       *OrganizationUnit
 }
 
 // deviceGrant is one device authorization awaiting approval.
@@ -346,6 +406,12 @@ type deviceGrant struct {
 	userCode string
 	scopes   []string
 	clientID string
+	// resource is the RFC 8707 indicator the request named, which ThunderID
+	// binds the approval's tokens to.
+	resource string
+	// ou is the organization unit the approval lands in: the verification
+	// page's sign-in picks it, so it is the chosen one, else the home one.
+	ou *OrganizationUnit
 	// pending and slowDown count down the answers still owed before the
 	// outcome applies. They live on the grant rather than on the issuer so two
 	// concurrent tests cannot consume each other's waiting states.
@@ -383,6 +449,7 @@ func New(t *testing.T, opts Options) *Issuer {
 		keyID:         randomToken("key"),
 		codes:         map[string]codeGrant{},
 		refreshTokens: map[string]refreshRecord{},
+		deviceSecrets: map[string]deviceSecretRecord{},
 		accessTokens:  map[string]tokenRecord{},
 		idTokens:      map[string]string{},
 		deviceGrants:  map[string]*deviceGrant{},
@@ -394,7 +461,9 @@ func New(t *testing.T, opts Options) *Issuer {
 	mux.HandleFunc("GET /.well-known/openid-configuration", issuer.handleDiscovery)
 	mux.HandleFunc("GET /jwks", issuer.handleJWKS)
 	mux.HandleFunc("GET /authorize", issuer.handleAuthorize)
+	mux.HandleFunc("GET /ou/{ou}/authorize", issuer.handleAuthorize)
 	mux.HandleFunc("POST /token", issuer.handleToken)
+	mux.HandleFunc("POST /ou/{ou}/token", issuer.handleToken)
 	mux.HandleFunc("POST /introspect", issuer.handleIntrospect)
 	mux.HandleFunc("POST /revoke", issuer.handleRevoke)
 	mux.HandleFunc("GET /logout", issuer.handleLogout)
@@ -481,6 +550,9 @@ func (i *Issuer) Identifier() string {
 }
 
 func (i *Issuer) handleDiscovery(w http.ResponseWriter, _ *http.Request) {
+	i.mutex.Lock()
+	i.discoveryRequests++
+	i.mutex.Unlock()
 	document := map[string]any{
 		"issuer":                                i.Identifier(),
 		"authorization_endpoint":                i.URL + "/authorize",
@@ -500,6 +572,12 @@ func (i *Issuer) handleDiscovery(w http.ResponseWriter, _ *http.Request) {
 	}
 	if i.opts.OmitS256 {
 		delete(document, "code_challenge_methods_supported")
+	}
+	if i.opts.DeviceSSO {
+		document["scopes_supported"] = []string{"openid", "offline_access", "profile", "email", deviceSSOScope}
+	}
+	if i.opts.ScopesSupportedNotAList {
+		document["scopes_supported"] = deviceSSOScope
 	}
 	if i.opts.OmitRevocationEndpoint {
 		delete(document, "revocation_endpoint")
@@ -599,6 +677,10 @@ func negativeSerialCertificate(t *testing.T, key *rsa.PrivateKey) []byte {
 // login is one redirect-following request chain.
 func (i *Issuer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
+	i.mutex.Lock()
+	i.authorizations = append(i.authorizations, query)
+	i.authorizationPaths = append(i.authorizationPaths, r.URL.Path)
+	i.mutex.Unlock()
 	redirectURI := query.Get("redirect_uri")
 	switch {
 	case query.Get("client_id") == "":
@@ -626,12 +708,30 @@ func (i *Issuer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 			"state":             {query.Get("state")},
 		}
 		http.Redirect(w, r, redirectURI+"?"+refusal.Encode(), http.StatusFound)
+	case i.opts.SilentRefusal != "" && query.Get("prompt") == "none":
+		refusal := url.Values{"error": {i.opts.SilentRefusal}, "state": {query.Get("state")}}
+		http.Redirect(w, r, redirectURI+"?"+refusal.Encode(), http.StatusFound)
+	case r.PathValue("ou") != "" && i.organizationUnit(r.PathValue("ou")) == nil:
+		refusal := url.Values{
+			"error":             {"invalid_request"},
+			"error_description": {"The user does not belong to the organization unit"},
+			"state":             {query.Get("state")},
+		}
+		http.Redirect(w, r, redirectURI+"?"+refusal.Encode(), http.StatusFound)
 	default:
 		code := randomToken("code")
+		ou := i.homeOrganizationUnit()
+		switch {
+		case r.PathValue("ou") != "":
+			ou = i.organizationUnit(r.PathValue("ou"))
+		case query.Get("prompt") == "login" && i.chosenOrganizationUnit() != "":
+			ou = i.organizationUnit(i.chosenOrganizationUnit())
+		}
 		i.mutex.Lock()
 		i.codes[code] = codeGrant{
+			ou:          ou,
 			challenge:   query.Get("code_challenge"),
-			scopes:      splitScopes(query.Get("scope")),
+			scopes:      i.withoutWithheld(splitScopes(query.Get("scope"))),
 			redirectURI: redirectURI,
 			nonce:       query.Get("nonce"),
 			clientID:    query.Get("client_id"),
@@ -641,6 +741,22 @@ func (i *Issuer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		callback := url.Values{"code": {code}, "state": {query.Get("state")}}
 		http.Redirect(w, r, redirectURI+"?"+callback.Encode(), http.StatusFound)
 	}
+}
+
+// Authorizations is every authorization request's query, in the order they
+// arrived.
+func (i *Issuer) Authorizations() []url.Values {
+	i.mutex.Lock()
+	defer i.mutex.Unlock()
+	return slices.Clone(i.authorizations)
+}
+
+// AuthorizationPaths is the path every authorization request arrived at, in
+// the order they arrived.
+func (i *Issuer) AuthorizationPaths() []string {
+	i.mutex.Lock()
+	defer i.mutex.Unlock()
+	return slices.Clone(i.authorizationPaths)
 }
 
 // acceptsRedirect reports whether the callback URL is one this issuer is
@@ -718,6 +834,10 @@ func (i *Issuer) RefuseExchange() {
 // OIDC scopes and nothing more, which is why an exchanged product is
 // authorized by the claims it carries rather than by a scope set.
 func (i *Issuer) exchangeGrant(w http.ResponseWriter, r *http.Request) {
+	if i.opts.DeviceSSO && r.PostForm.Get("subject_token_type") == jwtTokenType {
+		i.deviceSecretGrant(w, r)
+		return
+	}
 	i.mutex.Lock()
 	refusing, registered := i.refuseExchange, i.opts.ExchangeGrant
 	subject, minted := i.accessTokens[r.PostForm.Get("subject_token")]
@@ -801,6 +921,9 @@ func (i *Issuer) exchangeCode(w http.ResponseWriter, r *http.Request) {
 	i.mutex.Unlock()
 	sum := sha256.Sum256([]byte(r.PostForm.Get("code_verifier")))
 	proof := base64.RawURLEncoding.EncodeToString(sum[:])
+	if ou := r.PathValue("ou"); ou != "" && (grant.ou == nil || grant.ou.ID != ou) {
+		found = false
+	}
 	if !found || grant.clientID != presentedClientID(r) ||
 		grant.redirectURI != r.PostForm.Get("redirect_uri") ||
 		subtle.ConstantTimeCompare([]byte(proof), []byte(grant.challenge)) != 1 {
@@ -808,23 +931,101 @@ func (i *Issuer) exchangeCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response := map[string]any{
-		"access_token": i.mintAccessTokenFor("user-1", grant.scopes, grant.resource),
+		"access_token": i.mintAccessTokenIn(grant.ou, "user-1", grant.scopes, grant.resource),
 		"token_type":   "Bearer",
 		"expires_in":   300,
-		"id_token":     i.mintIDToken(grant.clientID, grant.nonce, grant.scopes),
+		"id_token":     i.mintIDTokenIn(grant.ou, grant.clientID, grant.nonce, grant.scopes),
 		"scope":        strings.Join(grant.scopes, " "),
 	}
 	if !i.opts.OmitRefreshToken {
 		refreshToken := randomToken("rt")
 		i.mutex.Lock()
-		i.refreshTokens[refreshToken] = refreshRecord{scopes: grant.scopes, resource: grant.resource}
+		i.refreshTokens[refreshToken] = refreshRecord{scopes: grant.scopes, resource: grant.resource, ou: grant.ou}
 		i.mutex.Unlock()
 		response["refresh_token"] = refreshToken
 		if value, stated := i.refreshTokenExpiresInValue(); stated {
 			response["refresh_token_expires_in"] = value
 		}
 	}
+	if i.opts.DeviceSSO && !i.opts.ReusedBrowserSession && slices.Contains(grant.scopes, deviceSSOScope) {
+		response["device_secret"] = i.mintDeviceSecret(grant.ou)
+	}
 	writeJSON(w, http.StatusOK, response)
+}
+
+const (
+	deviceSSOScope = "device_sso"
+	jwtTokenType   = "urn:ietf:params:oauth:token-type:jwt"
+)
+
+// deviceSecretRecord is one issued device secret: whether the sign-on it
+// describes still stands, and the organization unit it was signed in to.
+type deviceSecretRecord struct {
+	live bool
+	ou   *OrganizationUnit
+}
+
+func (i *Issuer) mintDeviceSecret(ou *OrganizationUnit) string {
+	now := time.Now()
+	secret := i.sign(map[string]any{
+		"iss": i.Identifier(), "aud": i.Identifier(), "sub": "user-1", "sid": randomToken("sid"),
+		"iat": now.Unix(), "exp": now.Add(24 * time.Hour).Unix(),
+	})
+	i.mutex.Lock()
+	i.deviceSecrets[secret] = deviceSecretRecord{live: true, ou: ou}
+	i.mutex.Unlock()
+	return secret
+}
+
+// EndBrowserSession ends the browser session every device secret describes,
+// as a sign-out or a session timeout at the provider does.
+func (i *Issuer) EndBrowserSession() {
+	i.mutex.Lock()
+	defer i.mutex.Unlock()
+	for secret, record := range i.deviceSecrets {
+		record.live = false
+		i.deviceSecrets[secret] = record
+	}
+}
+
+// deviceSecretGrant answers a token exchange presenting a device secret the
+// way ThunderID does: a fresh authorization, with a refresh token of its own,
+// bound to the one resource named and carrying the requested scopes the user
+// holds, or interaction_required once the browser session has ended.
+func (i *Issuer) deviceSecretGrant(w http.ResponseWriter, r *http.Request) {
+	i.mutex.Lock()
+	record, issued := i.deviceSecrets[r.PostForm.Get("subject_token")]
+	i.mutex.Unlock()
+	live := record.live
+	switch {
+	case presentedClientID(r) == "":
+		oauthError(w, http.StatusUnauthorized, "invalid_client")
+		return
+	case !issued:
+		oauthError(w, http.StatusBadRequest, "invalid_grant")
+		return
+	case !live:
+		oauthError(w, http.StatusBadRequest, "interaction_required")
+		return
+	}
+	resource := r.PostForm.Get("resource")
+	scopes := i.withoutWithheld(splitScopes(r.PostForm.Get("scope")))
+	ou := record.ou
+	if ou == nil {
+		ou = i.homeOrganizationUnit()
+	}
+	refreshToken := randomToken("rt")
+	i.mutex.Lock()
+	i.refreshTokens[refreshToken] = refreshRecord{scopes: scopes, resource: resource, ou: ou}
+	i.mutex.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"access_token":      i.mintAccessTokenIn(ou, "user-1", scopes, resource),
+		"refresh_token":     refreshToken,
+		"issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
+		"token_type":        "Bearer",
+		"expires_in":        300,
+		"scope":             strings.Join(scopes, " "),
+	})
 }
 
 // refreshTokenExpiresInValue reports the refresh_token_expires_in value this
@@ -914,7 +1115,7 @@ func (i *Issuer) refreshGrant(w http.ResponseWriter, r *http.Request) {
 	// The renewal carries the binding the authorization established, which is
 	// what makes a resource indicator unnecessary on this grant.
 	response := map[string]any{
-		"access_token": i.mintAccessTokenFor("user-1", issued, record.resource),
+		"access_token": i.mintAccessTokenIn(record.ou, "user-1", issued, record.resource),
 		"token_type":   "Bearer",
 		"expires_in":   300,
 	}
@@ -927,7 +1128,7 @@ func (i *Issuer) refreshGrant(w http.ResponseWriter, r *http.Request) {
 	// A renewal under openid carries a fresh identity token, as OpenID Connect
 	// Core section 12 permits, for the client that presented the refresh token.
 	if slices.Contains(issued, "openid") {
-		response["id_token"] = i.mintIDToken(presentedClientID(r), "", issued)
+		response["id_token"] = i.mintIDTokenIn(record.ou, presentedClientID(r), "", issued)
 	}
 	if !i.opts.OmitRefreshScopeField {
 		response["scope"] = strings.Join(issued, " ")
@@ -1001,18 +1202,32 @@ func (i *Issuer) handleDeviceAuthorize(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, http.StatusNotFound, "invalid_request")
 		return
 	}
+	i.mutex.Lock()
+	i.deviceAuthorizations = append(i.deviceAuthorizations, r.PostForm)
+	i.mutex.Unlock()
 	clientID := presentedClientID(r)
 	if clientID == "" {
 		oauthError(w, http.StatusBadRequest, "invalid_client")
 		return
+	}
+	if i.opts.DeviceUnauthorizedClient {
+		oauthError(w, http.StatusBadRequest, "unauthorized_client")
+		return
+	}
+	chosen := i.chosenOrganizationUnit()
+	ou := i.homeOrganizationUnit()
+	if chosen != "" {
+		ou = i.organizationUnit(chosen)
 	}
 	deviceCode := randomToken("dc")
 	userCode := randomUserCode()
 	i.mutex.Lock()
 	i.deviceGrants[deviceCode] = &deviceGrant{
 		userCode: userCode,
-		scopes:   splitScopes(r.PostForm.Get("scope")),
+		scopes:   i.withoutWithheld(splitScopes(r.PostForm.Get("scope"))),
 		clientID: clientID,
+		resource: r.PostForm.Get("resource"),
+		ou:       ou,
 		pending:  i.opts.DevicePendingPolls,
 		slowDown: i.opts.DeviceSlowDownPolls,
 	}
@@ -1079,9 +1294,9 @@ func (i *Issuer) deviceGrant(w http.ResponseWriter, r *http.Request) {
 	// The grant is read, its counters drawn down, and its redemption recorded in
 	// one critical section, so two concurrent polls can neither both consume the
 	// last pending answer nor both be approved.
-	scopes, clientID := []string(nil), ""
+	var approved deviceGrant
 	if found {
-		scopes, clientID = grant.scopes, grant.clientID
+		approved = *grant
 		if answer == "" {
 			grant.redeemed = true
 		}
@@ -1096,7 +1311,7 @@ func (i *Issuer) deviceGrant(w http.ResponseWriter, r *http.Request) {
 	case answer != "":
 		oauthError(w, http.StatusBadRequest, answer)
 	default:
-		i.issueDeviceTokens(w, scopes, clientID)
+		i.issueDeviceTokens(w, approved)
 	}
 }
 
@@ -1106,13 +1321,14 @@ func (i *Issuer) deviceGrant(w http.ResponseWriter, r *http.Request) {
 // nonce: RFC 8628 defines no nonce parameter, so an identity token here carries
 // none and a client that demanded one would be demanding something the flow
 // cannot supply.
-func (i *Issuer) issueDeviceTokens(w http.ResponseWriter, scopes []string, clientID string) {
-	// No resource: RFC 8628 defines no resource indicator on the device
-	// authorization request, and the shell sends none, so a session established
-	// this way is bound by the registration's audience like every session was
-	// before resource indicators existed.
+func (i *Issuer) issueDeviceTokens(w http.ResponseWriter, grant deviceGrant) {
+	scopes, clientID := grant.scopes, grant.clientID
+	tokenOU := grant.ou
+	if i.opts.DeviceWithoutUserAttributes {
+		tokenOU = nil
+	}
 	response := map[string]any{
-		"access_token": i.mintAccessTokenFor("user-1", scopes, ""),
+		"access_token": i.mintAccessTokenIn(tokenOU, "user-1", scopes, grant.resource),
 		"token_type":   "Bearer",
 		"expires_in":   300,
 		"scope":        strings.Join(scopes, " "),
@@ -1120,18 +1336,56 @@ func (i *Issuer) issueDeviceTokens(w http.ResponseWriter, scopes []string, clien
 	if !i.opts.OmitDeviceRefreshToken {
 		refreshToken := randomToken("rt")
 		i.mutex.Lock()
-		i.refreshTokens[refreshToken] = refreshRecord{scopes: scopes}
+		i.refreshTokens[refreshToken] = refreshRecord{scopes: scopes, resource: grant.resource, ou: grant.ou}
 		i.mutex.Unlock()
 		response["refresh_token"] = refreshToken
+	}
+	if i.opts.DeviceSSO && !i.opts.ReusedBrowserSession && slices.Contains(scopes, deviceSSOScope) {
+		response["device_secret"] = i.mintDeviceSecret(grant.ou)
 	}
 	if !i.opts.OmitDeviceIDToken {
 		audience := clientID
 		if i.opts.DeviceIDTokenAudience != "" {
 			audience = i.opts.DeviceIDTokenAudience
 		}
-		response["id_token"] = i.mintIDToken(audience, "", scopes)
+		response["id_token"] = i.mintIDTokenIn(grant.ou, audience, "", scopes)
+		if i.opts.DeviceWithoutUserAttributes {
+			now := time.Now()
+			response["id_token"] = i.sign(map[string]any{"iss": i.Identifier(), "sub": "user-1", "aud": audience,
+				"exp": now.Add(5 * time.Minute).Unix(), "iat": now.Unix()})
+		}
 	}
 	writeJSON(w, http.StatusOK, response)
+}
+
+// ChooseOrganizationUnit makes later device authorizations land in the
+// organization with the given id, as a person choosing it on the verification
+// page does.
+func (i *Issuer) ChooseOrganizationUnit(id string) {
+	i.mutex.Lock()
+	defer i.mutex.Unlock()
+	i.opts.ChosenOrganizationUnit = id
+}
+
+func (i *Issuer) chosenOrganizationUnit() string {
+	i.mutex.Lock()
+	defer i.mutex.Unlock()
+	return i.opts.ChosenOrganizationUnit
+}
+
+// DeviceAuthorizations is every device authorization request's form, in the
+// order they arrived.
+func (i *Issuer) DeviceAuthorizations() []url.Values {
+	i.mutex.Lock()
+	defer i.mutex.Unlock()
+	return append([]url.Values(nil), i.deviceAuthorizations...)
+}
+
+// DiscoveryRequests is how many times the discovery document was read.
+func (i *Issuer) DiscoveryRequests() int {
+	i.mutex.Lock()
+	defer i.mutex.Unlock()
+	return i.discoveryRequests
 }
 
 // DevicePolls returns when each poll of the device grant arrived, in order.
@@ -1295,6 +1549,13 @@ func (i *Issuer) RefreshTokenLive(token string) bool {
 	return found
 }
 
+// LiveRefreshTokens is how many refresh tokens this issuer would still renew.
+func (i *Issuer) LiveRefreshTokens() int {
+	i.mutex.Lock()
+	defer i.mutex.Unlock()
+	return len(i.refreshTokens)
+}
+
 // MintAccessToken mints a live access token directly, as a code exchange
 // would, so a test can seed a session that already holds one. resource binds
 // the audience as a resource indicator would; empty takes the registration's.
@@ -1353,6 +1614,35 @@ func (i *Issuer) handleIntrospect(w http.ResponseWriter, r *http.Request) {
 // takes a resource indicator binds the token to it and to nothing else, which
 // is the whole reason the indicator is worth sending.
 func (i *Issuer) mintAccessTokenFor(subject string, scopes []string, resource string) string {
+	return i.mintAccessTokenIn(i.homeOrganizationUnit(), subject, scopes, resource)
+}
+
+// homeOrganizationUnit is the organization the browser session is in.
+func (i *Issuer) homeOrganizationUnit() *OrganizationUnit {
+	if len(i.opts.OrganizationUnits) == 0 {
+		return nil
+	}
+	return &i.opts.OrganizationUnits[0]
+}
+
+// organizationUnit is the user's organization with the given id.
+func (i *Issuer) organizationUnit(id string) *OrganizationUnit {
+	for index := range i.opts.OrganizationUnits {
+		if i.opts.OrganizationUnits[index].ID == id {
+			return &i.opts.OrganizationUnits[index]
+		}
+	}
+	return nil
+}
+
+func withOrganizationUnit(claims map[string]any, ou *OrganizationUnit) {
+	if ou == nil {
+		return
+	}
+	claims["ouId"], claims["ouName"], claims["ouHandle"] = ou.ID, ou.Name, ou.Handle
+}
+
+func (i *Issuer) mintAccessTokenIn(ou *OrganizationUnit, subject string, scopes []string, resource string) string {
 	audience := i.opts.Audience
 	if resource != "" {
 		audience = resource
@@ -1369,6 +1659,7 @@ func (i *Issuer) mintAccessTokenFor(subject string, scopes []string, resource st
 	if i.opts.OrganizationClaim != "" {
 		claims["org_id"] = i.opts.OrganizationClaim
 	}
+	withOrganizationUnit(claims, ou)
 	token := i.sign(claims)
 	i.mutex.Lock()
 	i.accessTokens[token] = tokenRecord{
@@ -1380,7 +1671,7 @@ func (i *Issuer) mintAccessTokenFor(subject string, scopes []string, resource st
 	return token
 }
 
-func (i *Issuer) mintIDToken(clientID, nonce string, scopes []string) string {
+func (i *Issuer) mintIDTokenIn(ou *OrganizationUnit, clientID, nonce string, scopes []string) string {
 	now := time.Now()
 	issuer := i.Identifier()
 	if i.opts.IDTokenIssuer != "" {
@@ -1413,6 +1704,7 @@ func (i *Issuer) mintIDToken(clientID, nonce string, scopes []string) string {
 	if i.opts.OmitNonce {
 		delete(claims, "nonce")
 	}
+	withOrganizationUnit(claims, ou)
 	token := i.sign(claims)
 	i.mutex.Lock()
 	i.idTokens[token] = clientID
@@ -1448,6 +1740,12 @@ func randomToken(prefix string) string {
 		panic(fmt.Sprintf("fakeissuer: random token: %v", err))
 	}
 	return prefix + "-" + hex.EncodeToString(raw)
+}
+
+func (i *Issuer) withoutWithheld(scopes []string) []string {
+	return slices.DeleteFunc(scopes, func(scope string) bool {
+		return slices.Contains(i.opts.WithheldScopes, scope)
+	})
 }
 
 func splitScopes(value string) []string {

@@ -68,7 +68,10 @@ func (s Shell) contextCreateCommand() *cobra.Command {
 			if len(args) == 1 {
 				name = args[0]
 			}
-			if flags.loginProduct == "" && flags.issuer == "" && flags.url == "" {
+			// The wizard sets up a Thunder context, so a provider named
+			// otherwise is created from its flags.
+			wizardProvider := flags.provider == "" || flags.provider == contexts.ProviderThunder
+			if flags.loginProduct == "" && flags.issuer == "" && flags.url == "" && wizardProvider {
 				if may, _ := s.mayPrompt(flags.noInput); may {
 					return s.contextCreateWizard(command, name, flags)
 				}
@@ -353,7 +356,7 @@ func (s Shell) ensureInstalled(namespace string, noInstall bool) (string, error)
 		return "", nil
 	}
 	if noInstall {
-		return "", problem.New(problem.CategoryUsage, "shell.product_not_installed",
+		return "", problem.New(problem.CategoryNotFound, "shell.product_not_installed",
 			fmt.Sprintf("the %s product is not installed, and --no-install forbids installing it", namespace)).
 			WithRecovery(fmt.Sprintf("Run wso2 product install %s first, or drop --no-install.", namespace))
 	}

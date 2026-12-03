@@ -108,14 +108,17 @@ For a failure, return a `problem.Problem` rather than a bare error:
 
 ```go
 return result.Result{}, problem.New(problem.CategoryProductService,
-	"abc.list_unavailable", "The ABC service did not answer.").
+	"abc.list_unavailable", "The ABC service could not list the items.").
 	WithRecovery("Check the product URL recorded on this context.")
 ```
 
 The category is your one exit-code decision, and you make it by naming the
 kind of failure rather than picking a number. The shell maps `usage` to 64,
-`module_trust` to 69, `module_process` to 70, `product_service` to 75, and
-`auth_policy` to 77. Any error that isn't a `Problem` becomes
+`not_found` to 66, `unreachable` to 68, `module_trust` to 69,
+`module_process` to 70, `conflict` to 73, `product_service` to 75, and
+`auth_policy` to 77. A service that gave no answer at all is `unreachable`;
+one that answered with an error is `product_service`. The three newer
+categories need a shell that knows them; see ADR 0023. Any error that isn't a `Problem` becomes
 `abc.handler_failed`, a module process failure, which tells your user nothing.
 
 ## 3. Call your product
@@ -229,6 +232,30 @@ handler that asks for access it was never given fails loudly.
 
 Point `Context.Endpoint` at an `httptest` server and you can cover your
 product client with no deployment and no account.
+
+## Share a test build
+
+To let someone try your module before it is released, build a test bundle:
+one zip per platform holding a shell built from your checkout, your module
+packed the way a release packs it, and an installer. The person installing it
+needs no repository, no Go toolchain and no published catalog: the installer
+serves a catalog on loopback for the length of the install, so the module is
+installed and verified exactly as a released one would be.
+
+```sh
+go run ./cmd/wso2-bundle -namespace abc
+# with contexts to record at install, from an input file:
+go run ./cmd/wso2-bundle -namespace abc -context abc-contexts.yaml -context-name abc-dev
+```
+
+The zips and a checksum file land in `dist/bundles`. Each holds a `README.txt`
+for the person installing it: unpack, run `./install` (`.\install.exe` on
+Windows), and put the printed directory on `PATH`. Versions default to
+prerelease test versions stamped with the build time; `-module-version` and
+`-shell-version` set them, and `-platforms` chooses the targets.
+
+A bundle is not a release. Nothing updates it: a newer build is a newer zip,
+installed over the old one.
 
 ## 6. Release it
 

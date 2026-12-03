@@ -22,14 +22,18 @@
 package app
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/wso2/wso2-cli/internal/catalog"
 	"github.com/wso2/wso2-cli/internal/contexts"
@@ -38,6 +42,8 @@ import (
 	"github.com/wso2/wso2-cli/internal/output"
 	"github.com/wso2/wso2-cli/internal/parsetree"
 	"github.com/wso2/wso2-cli/internal/preferences"
+	"github.com/wso2/wso2-cli/internal/rpc"
+	"github.com/wso2/wso2-cli/internal/runlog"
 	"github.com/wso2/wso2-cli/internal/state"
 	"github.com/wso2/wso2-cli/internal/version"
 	"github.com/wso2/wso2-cli/sdk/problem"
@@ -50,6 +56,10 @@ type Shell struct {
 	// StateRoot is the shell-owned state root. When empty, it is resolved
 	// from the environment or the user home directory.
 	StateRoot string
+	// RunLog records every run in the state root's log file (internal/runlog).
+	// cmd/wso2/main.go turns it on; a Shell built in a test leaves it off
+	// unless the test is about the log.
+	RunLog bool
 	// Streams are the user-facing output destinations.
 	Streams output.Streams
 	// Name is the name the shell was invoked as, which every command the
@@ -84,6 +94,11 @@ type Shell struct {
 	// (catalog.ReleasedIndex); a test sets it to stand in for what a release knew.
 	ReleasedIndex *catalog.Index
 
+	// PlatformURL overrides where WSO2 Cloud's platform service answers. It is
+	// empty in production, where the context's environment gives it; a test
+	// points it at a local server.
+	PlatformURL string
+
 	// log is this invocation's diagnostic log. It is a pointer because the
 	// flag that turns it on is parsed after the command tree that the call
 	// sites hang off has been built, and because every Shell method takes its
@@ -92,6 +107,44 @@ type Shell struct {
 	// sees, and it is safe to use while nil, which is what a Shell built
 	// directly in a test is.
 	log *output.Logger
+
+	// invocation holds what applyShellFlags read from flags every command
+	// shares, for the closures the command tree captured before parsing. It
+	// is a pointer for the reason log is, and nil in a Shell built directly.
+	invocation *invocationState
+}
+
+// invocationState is what one invocation's shared flags asked for.
+type invocationState struct {
+	// noInput is --no-input written anywhere a shell command parses it,
+	// including before the command name.
+	noInput bool
+	// runID ties this run's records in the run log together.
+	runID string
+	// runLogErr is why this run's log could not be opened. The run itself
+	// stays silent about it; ws doctor reports it.
+	runLogErr error
+	// runLog is this run's open log, which remembers a write that failed
+	// after it opened.
+	runLog *runlog.File
+	// commandPath is the command this run resolved to, in declared words
+	// only: "wso2 context use", "wso2 apim api list". An argument never
+	// becomes part of it, because the run log keeps it on every run.
+	commandPath string
+	// verbose is --verbose written where a shell command parsed it, nil when
+	// it was not written, so a product namespace can tell an explicit
+	// --verbose=false from silence and let only silence defer to WSO2_DEBUG.
+	verbose *bool
+}
+
+// logUnderlyingCause writes what a refusal wraps beyond its rendered problem,
+// such as the secure-store backend's own error, which the refusal leaves out.
+func (s Shell) logUnderlyingCause(err error) {
+	var typed problem.Problem
+	if err == nil || !errors.As(err, &typed) || err.Error() == typed.Error() {
+		return
+	}
+	s.log.Debug("the refusal wraps an underlying error", "error", err.Error())
 }
 
 // CommandNames reports the shell's own command names, sorted.
@@ -114,26 +167,137 @@ func CommandNames() []string {
 
 // Run executes one invocation and returns the process exit code.
 func (s Shell) Run(args []string) exit.Code {
+	started := time.Now()
+	// Created before the command tree so that every closure the tree captures
+	// shares this log, and turned on later by --verbose or WSO2_DEBUG. Until
+	// then it writes nothing to stderr, which is what an invocation without
+	// either must produce.
+	s.log = output.NewLogger()
+	s.invocation = &invocationState{commandPath: recordedCommand()}
+	defer s.openRunLog(args)()
+	s.log.Record(runlog.StartedMessage,
+		"shell_version", version.Shell(),
+		"platform", version.Platform())
+	status, code := s.run(args)
+	ended := []any{
+		runlog.KeyCommand, s.invocation.commandPath,
+		runlog.KeyExitCode, int(status),
+	}
+	if code != "" {
+		ended = append(ended, runlog.KeyProblem, code)
+	}
+	s.log.Record(runlog.EndedMessage, append(ended, "duration_ms", time.Since(started).Milliseconds())...)
+	return status
+}
+
+// openRunLog attaches the state root's run log, and returns what closes it.
+//
+// A log that cannot be opened never fails the command it would have
+// described; the reason is written once diagnostics are on. A completion
+// request is never recorded, because it runs on every Tab.
+func (s Shell) openRunLog(args []string) func() {
+	if !s.RunLog || len(args) > 0 && isCompletionRequest(args[0]) {
+		return func() {}
+	}
+	root, err := s.stateRoot()
+	if err != nil {
+		return func() {}
+	}
+	runID, err := rpc.NewInvocationID()
+	if err != nil {
+		s.log.FileUnavailable(err)
+		return func() {}
+	}
+	file, err := runlog.Open(root)
+	if err != nil {
+		s.invocation.runLogErr = err
+		s.log.FileUnavailable(err)
+		return func() {}
+	}
+	s.invocation.runID = runID
+	s.invocation.runLog = file
+	s.log.AttachFile(file, runlog.KeyInvocation, runID, "pid", os.Getpid())
+	return func() { _ = file.Close() }
+}
+
+// run executes one invocation and reports its exit code and, when it failed,
+// the problem's code.
+func (s Shell) run(args []string) (exit.Code, string) {
 	s.Streams.Out = output.Named(s.Streams.Out, s.Name)
 	s.Streams.Err = output.Named(s.Streams.Err, s.Name)
+	// Under --output json, standard output is one JSON document whatever the
+	// command printed, so a command that has only prose is still parseable
+	// (ADR 0023). What it prints is held until it returns.
+	stdout := s.Streams.Out
+	var printed bytes.Buffer
+	asJSON := s.requestedMode(args) == output.ModeJSON
+	if asJSON {
+		s.Streams.Out = output.Named(&printed, output.NameOf(stdout))
+	}
 	err := s.dispatch(args)
+	written := false
+	if asJSON && err == nil {
+		// A completion script is sourced as printed, and wso2 config unset
+		// output answers in the table mode it leaves in force.
+		if printsCompletionScript(args) || s.requestedMode(args) != output.ModeJSON {
+			_, err = stdout.Write(printed.Bytes())
+		} else {
+			err = output.Document(stdout, printed.Bytes())
+		}
+		written = true
+	}
 	if err == nil {
-		return exit.OK
+		return exit.OK, ""
 	}
 
 	var typed problem.Problem
 	if !errors.As(err, &typed) {
 		typed = problem.New(problem.CategoryModuleProcess, "shell.unexpected_failure", err.Error())
 	}
+	// The prose stays on standard error under --output json too: a person
+	// reads a CI log there, and a script that already did keeps working.
 	output.Problem(s.Streams.Err, typed)
-	return exit.ForProblem(typed)
+	status := exit.ForProblem(typed)
+	if asJSON && !written {
+		_ = output.FailureDocument(stdout, printed.Bytes(), typed, int(status))
+	}
+	return status, typed.Code
 }
 
-func (s Shell) dispatch(args []string) error {
-	// Created before the command tree so that every closure the tree captures
-	// shares this log, and turned on later by --verbose. Until then it writes
-	// nothing, which is what an invocation without the flag must produce.
-	s.log = output.NewLogger()
+// requestedMode reads the rendering a command line asks for before anything
+// parses it: --output wherever the shell would read it, before a bare "--",
+// or else the "output" preference. A completion request is never JSON.
+func (s Shell) requestedMode(args []string) output.Mode {
+	if len(args) > 0 && isCompletionRequest(args[0]) {
+		return output.ModeTable
+	}
+	if separator := slices.Index(args, "--"); separator >= 0 {
+		args = args[:separator]
+	}
+	if mode, found := argumentOutputMode(args); found {
+		return mode
+	}
+	return s.preferredMode()
+}
+
+// printsCompletionScript reports whether a command line is wso2 completion
+// <shell>, read past any leading flags.
+func printsCompletionScript(args []string) bool {
+	var words []string
+	for index := 0; index < len(args); index++ {
+		switch argument := args[index]; {
+		case argument == "-o" || argument == "--"+outputFlag || argument == "--"+contextFlag:
+			index++
+		case !strings.HasPrefix(argument, "-"):
+			words = append(words, argument)
+		}
+	}
+	return len(words) >= 2 && words[0] == "completion" &&
+		slices.Contains([]string{"bash", "fish", "powershell", "zsh"}, words[1])
+}
+
+func (s Shell) dispatch(args []string) (err error) {
+	defer func() { s.logUnderlyingCause(err) }()
 
 	// Trust is widened before anything reaches the network, because the first
 	// request a login makes is the discovery fetch and a self-signed deployment
@@ -178,7 +342,10 @@ func (s Shell) dispatch(args []string) error {
 	if name == "--version" {
 		// --version answers before Cobra parses anything, so no other shell
 		// flag has been read and there is nothing to log about.
-		return s.version(nil)
+		if err := refuseUnknownOutputMode(args); err != nil {
+			return err
+		}
+		return s.version(nil, s.requestedMode(args))
 	}
 	// A shell-owned command, or any leading flag, is Cobra's to route. Anything
 	// else is a product namespace, and its arguments must reach the module
@@ -190,11 +357,28 @@ func (s Shell) dispatch(args []string) error {
 		root.SetArgs(args)
 		// Execute runs the command bodies too, so its error is returned as it
 		// is. A flag-parsing failure has already been turned into a usage
-		// problem by the flag-error hook; anything else is classified by Run.
-		return root.Execute()
+		// problem by the flag-error hook, except one in a parent's flags:
+		// Cobra parses those while it finds the command, before any hook.
+		// Anything else is classified by Run.
+		err := root.Execute()
+		if parentFlagFailure(err) {
+			return flagProblem(root, err)
+		}
+		return err
 	}
 
 	return s.dispatchNamespace(root, name, args[1:])
+}
+
+func parentFlagFailure(err error) bool {
+	var (
+		notExist  *pflag.NotExistError
+		required  *pflag.ValueRequiredError
+		invalid   *pflag.InvalidValueError
+		malformed *pflag.InvalidSyntaxError
+	)
+	return errors.As(err, &notExist) || errors.As(err, &required) ||
+		errors.As(err, &invalid) || errors.As(err, &malformed)
 }
 
 // isShellCommand reports whether a name is a command the shell owns. A built-in
@@ -222,12 +406,12 @@ func (s Shell) dispatchNamespace(root *cobra.Command, namespace string, args []s
 	// its command tree the shell cannot tell a flag it should pass on from one
 	// the module owns, and a module that does not know the flag would refuse
 	// the whole command. See forwardToNamespace.
-	args, verbose, err := takeVerbose(args)
+	args, verbose, err := s.productVerbose(args)
 	if err != nil {
 		return err
 	}
 	// --no-input is taken the same way and for the same reason.
-	args, noInput, err := takeNoInput(args)
+	args, noInput, err := s.productNoInput(args)
 	if err != nil {
 		return err
 	}
@@ -257,6 +441,7 @@ func (s Shell) dispatchNamespace(root *cobra.Command, namespace string, args []s
 		}
 		return s.unknownNamespace(root, namespace, namespaces)
 	}
+	s.invocation.commandPath = recordedCommand(namespace)
 
 	identity, err := s.identity()
 	if err != nil {
@@ -448,7 +633,8 @@ func (s Shell) helpTopic(help *cobra.Command, args []string) error {
 		return unknownProductCommand(namespace, routed, declared)
 	}
 	if asJSON {
-		return s.renderHelpJSON(s.productHelpDocument(namespace, declared, routed.Command))
+		return s.renderHelpJSON(s.productHelpDocument(namespace, declared, routed.Command,
+			resolved.Receipt.Capabilities.Product))
 	}
 	return s.renderProductHelp(namespace, declared, routed.Command, resolved.Receipt.Capabilities.Product)
 }
@@ -480,4 +666,10 @@ func (s Shell) upgradeContexts(root string) {
 	for _, note := range notes {
 		_, _ = fmt.Fprintln(s.Streams.Err, note)
 	}
+}
+
+// recordedCommand is a command as the run log names it: in declared words,
+// under the shell's source name whatever the binary was invoked as.
+func recordedCommand(words ...string) string {
+	return strings.Join(append([]string{output.SourceName}, words...), " ")
 }

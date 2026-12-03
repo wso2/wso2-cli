@@ -203,14 +203,17 @@ func TestAContextRecordsNoCredentialValue(t *testing.T) {
 	// The document names where credentials come from. It must have nowhere to
 	// put a credential itself, so a reviewer can prove the absence from the
 	// types rather than from every writer of them.
-	allowedContext := []string{"name", "type", "credentialRef", "login", "organization", "project", "products"}
+	// cloudEnvironment is the name of a WSO2 Cloud environment, never a secret.
+	allowedContext := []string{
+		"name", "type", "credentialRef", "login", "organization", "project", "products", "cloudEnvironment",
+	}
 	// provider and narrowing say which deployment this is and how access is
 	// derived from it, product names which product the login is run for, and
-	// issuerId the identifier the provider names. All are names of behaviour,
-	// not locations of secrets.
+	// issuerId the identifier the provider names, productSessions how products
+	// get their sessions. All are names of behaviour, not locations of secrets.
 	allowedLogin := []string{
 		"kind", "issuer", "issuerId", "clientId", "tenant", "provider", "narrowing", "clientSecretVariable",
-		"product",
+		"productSessions", "product",
 	}
 	// grant says where a product's access is derived and which public client
 	// asks for it: an issuer, a client identifier and scope names, no secret.

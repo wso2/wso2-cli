@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/wso2/wso2-cli/internal/auth"
 	"github.com/wso2/wso2-cli/internal/contexts"
@@ -29,6 +30,8 @@ import (
 	"github.com/wso2/wso2-cli/internal/parsetree"
 	"github.com/wso2/wso2-cli/internal/rpc"
 	"github.com/wso2/wso2-cli/internal/version"
+	"github.com/wso2/wso2-cli/sdk/commandtree"
+	"github.com/wso2/wso2-cli/sdk/diag"
 	"github.com/wso2/wso2-cli/sdk/problem"
 	"github.com/wso2/wso2-cli/sdk/protocol"
 )
@@ -83,7 +86,7 @@ func (s Shell) invokeModule(namespace string, resolved modules.Resolved, args []
 	// The tree comes from the receipt the resolver already verified, and from
 	// nowhere else. See internal/parsetree.
 	declared := parsetree.FromReceipt(resolved.Receipt)
-	line, err := parseProductArgs(namespace, declared, args)
+	line, err := parseProductArgs(namespace, declared, args, s.preferredMode())
 	if err != nil {
 		return err
 	}
@@ -101,7 +104,8 @@ func (s Shell) invokeModule(namespace string, resolved modules.Resolved, args []
 	// for a usage error.
 	if declared.Declared() && (line.help || !line.declared.Runnable) {
 		if line.mode == output.ModeJSON {
-			return s.renderHelpJSON(s.productHelpDocument(namespace, declared, line.declared))
+			return s.renderHelpJSON(s.productHelpDocument(namespace, declared, line.declared,
+				resolved.Receipt.Capabilities.Product))
 		}
 		return s.renderProductHelp(namespace, declared, line.declared, resolved.Receipt.Capabilities.Product)
 	}
@@ -114,6 +118,11 @@ func (s Shell) invokeModule(namespace string, resolved modules.Resolved, args []
 		return undeclaredModuleHelp(namespace)
 	}
 	command, arguments := line.command, line.arguments
+	// Only a declared tree tells a command word from an argument; without one
+	// the namespace alone is recorded.
+	if declared.Declared() && s.invocation != nil {
+		s.invocation.commandPath = recordedCommand(append([]string{namespace}, command...)...)
+	}
 	mode, contextName := line.mode, line.contextName
 	selection, err := s.selection(contextName)
 	if err != nil {
@@ -190,26 +199,37 @@ func (s Shell) invokeModule(namespace string, resolved modules.Resolved, args []
 	// The module is told that nothing may prompt through the one variable
 	// it already reads, whichever of the flag and the variable asked, so a
 	// module needs no second spelling of the shell's flag.
-	if s.nonInteractiveControl(noInput) != "" {
-		launcher.Environment = []string{NoInputEnvVar + "=1"}
+	// A standard input that is not a terminal counts too: nobody could answer
+	// whatever the module would have asked.
+	if may, _ := s.mayPrompt(noInput); !may {
+		launcher.Environment = append(launcher.Environment, NoInputEnvVar+"=1")
+	}
+	// The module learns that diagnostics are on through the variable the SDK
+	// reads, whichever of --verbose and WSO2_DEBUG asked, and is given room
+	// for them: the ordinary limit is sized for a warning, not a log.
+	if s.log.Enabled() {
+		launcher.Environment = append(launcher.Environment, diag.EnvVar+"=1")
+		launcher.DiagnosticLimit = rpc.DebugDiagnosticLimit
 	}
 	outcome, invokeErr := launcher.Invoke(context.Background(), rpc.Invocation{
-		Namespace:  namespace,
-		Command:    command,
-		Arguments:  arguments,
-		OutputMode: contractOutputMode(mode),
-		Context: rpc.InvocationContext{
-			Name:            selection.Context.Name,
-			OrganizationID:  selection.Context.Organization,
-			Endpoint:        selection.Identity.Products[namespace].Endpoint,
-			GatewayEndpoint: gatewayEndpoint(selection.Identity, namespace),
-		},
+		Namespace:   namespace,
+		Command:     command,
+		Arguments:   arguments,
+		OutputMode:  contractOutputMode(mode),
+		Context:     invocationContext(selection, namespace),
 		Interactive: false,
+		// A command that waits on the product declares how long it needs. It
+		// is read from the receipt, which is pinned to the executable about to
+		// run (ADR 0013), and rpc holds it to MaxTimeout.
+		Timeout: declaredTimeout(line.declared),
 	})
 
 	// Diagnostics are rendered whatever the outcome, because what a module
 	// wrote before failing is usually the only explanation of why.
 	output.ModuleDiagnostics(s.Streams.Err, namespace, outcome.Diagnostics.Lines(), outcome.Diagnostics.Truncated)
+	for _, line := range outcome.Diagnostics.Lines() {
+		s.log.FileDebug("a module wrote a diagnostic", "namespace", namespace, "line", line)
+	}
 
 	if invokeErr != nil {
 		return invokeErr
@@ -235,6 +255,19 @@ func (s Shell) invokeModule(namespace string, resolved modules.Resolved, args []
 // states it; auth.BrowserUnavailable carries the one fact only the shell has.
 func (s Shell) sessionEstablisher(selection contexts.Selection, namespace string, noInput bool) func(contexts.ProductAccess) error {
 	return func(access contexts.ProductAccess) error {
+		settled, err := s.settleProductSessions(selection)
+		if err != nil {
+			return err
+		}
+		selection = settled
+		// A device secret needs no browser, so it is tried before the gate
+		// that refuses one.
+		if result, established, err := s.establishFromDeviceSecret(selection, access); err != nil || established {
+			if err == nil {
+				s.reportWithheldScopes(access, result)
+			}
+			return err
+		}
 		if control := s.nonInteractiveControl(noInput); control != "" {
 			return auth.BrowserUnavailable{Control: control}
 		}
@@ -245,7 +278,10 @@ func (s Shell) sessionEstablisher(selection contexts.Selection, namespace string
 			access.Namespace, access.Issuer); err != nil {
 			return err
 		}
-		_, err := s.establishProduct(selection, access)
+		result, err := s.establishThroughBrowser(selection, access, nil)
+		if err == nil {
+			s.reportWithheldScopes(access, result)
+		}
 		return err
 	}
 }
@@ -401,4 +437,24 @@ func credentialVariables(identity contexts.Account) []string {
 		}
 	}
 	return names
+}
+
+// declaredTimeout is the deadline a command declares in its module's tree,
+// zero (the shell default) when it declares none or the module declares no
+// tree at all.
+func declaredTimeout(command commandtree.Command) time.Duration {
+	return time.Duration(command.TimeoutSeconds) * time.Second
+}
+
+// invocationContext is what a module is told about the selected context: its
+// name, organization and project, and where the product and its gateway are.
+// Every member is a location or a default, never a permission.
+func invocationContext(selection contexts.Selection, namespace string) rpc.InvocationContext {
+	return rpc.InvocationContext{
+		Name:            selection.Context.Name,
+		OrganizationID:  selection.Context.Organization,
+		Endpoint:        selection.Identity.Products[namespace].Endpoint,
+		GatewayEndpoint: gatewayEndpoint(selection.Identity, namespace),
+		Project:         selection.Context.Project,
+	}
 }

@@ -39,7 +39,7 @@ import (
 
 // The way back from apply's and export's usage refusals.
 const (
-	contextApplyUsage = "Run wso2 context apply -f <file> [--use <name>] [--dry-run] [--no-install] " +
+	contextApplyUsage = "Run wso2 context apply -f <file> [--use <name>] [--yes] [--dry-run] [--no-install] " +
 		"[--update-products]."
 	contextExportUsage = "Run wso2 context export [<name>] > <file>."
 )
@@ -68,7 +68,7 @@ type inputContext struct {
 type inputProduct struct {
 	URL                  string            `json:"url"`
 	Audience             string            `json:"audience,omitempty"`
-	Scopes               []string          `json:"scopes,omitempty"`
+	Scopes               []string          `json:"scopes,omitzero"`
 	Grant                *contexts.Grant   `json:"grant,omitempty"`
 	ClientIDVariable     string            `json:"clientIdVariable,omitempty"`
 	ClientSecretVariable string            `json:"clientSecretVariable,omitempty"`
@@ -78,8 +78,8 @@ type inputProduct struct {
 
 // applyFlags are what wso2 context apply takes.
 type applyFlags struct {
-	file, use                         string
-	dryRun, noInstall, updateProducts bool
+	file, use                              string
+	dryRun, noInstall, updateProducts, yes bool
 }
 
 func (s Shell) contextApplyCommand() *cobra.Command {
@@ -106,6 +106,7 @@ func (s Shell) contextApplyCommand() *cobra.Command {
 		"Install nothing: every product must be installed already, or stated in full in the file.")
 	f.BoolVar(&flags.updateProducts, "update-products", false,
 		"Install the version the file pins for a product installed at another version.")
+	f.BoolVar(&flags.yes, "yes", false, "Apply without asking, when applying would end sessions.")
 	return command
 }
 
@@ -476,6 +477,19 @@ func (s Shell) contextApply(command *cobra.Command, flags applyFlags) error {
 	report.Ending = endingLines(plan.before, plan.ending)
 	report.Selected = plan.after.DefaultContext
 	if !flags.dryRun {
+		// Only a stored session is lost by applying: the rest is what the
+		// file says, and applying it again restores it.
+		stored, err := storedSessions(root, plan)
+		if err != nil {
+			return err
+		}
+		if stored > 0 {
+			if err := s.confirmApply(flags, stored); err != nil {
+				return err
+			}
+		}
+	}
+	if !flags.dryRun {
 		ended, err := s.writeChange(root, plan)
 		if err != nil {
 			return err
@@ -485,6 +499,18 @@ func (s Shell) contextApply(command *cobra.Command, flags applyFlags) error {
 		}
 	}
 	return s.reportApply(mode, report, flags)
+}
+
+// confirmApply asks before an apply that ends stored sessions. A file read
+// from standard input has used up what a person would answer on, so that is
+// refused the way a run with no terminal is.
+func (s Shell) confirmApply(flags applyFlags, stored int) error {
+	subject := "applying a file that ends sessions"
+	if flags.file == "-" && !flags.yes {
+		return nonInteractiveConfirmation(subject, "the file was read from standard input")
+	}
+	return s.confirmDestructive(flags.yes, subject,
+		fmt.Sprintf("Apply %s?%s", flags.file, sessionsClause(stored)))
 }
 
 // contextChanges lists, one line per member, how a replaced context differs
@@ -571,7 +597,7 @@ type applyEntry struct {
 // reportApply renders the plan, or what was done.
 func (s Shell) reportApply(mode output.Mode, report applyReport, flags applyFlags) error {
 	if mode == output.ModeJSON {
-		return encodeContextJSON(s.Streams.Out, report)
+		return encodeJSONWithNext(s.Streams.Out, report, applyNext(report, flags))
 	}
 	w := s.Streams.Out
 	heading := "Applied the context file."
@@ -623,19 +649,22 @@ func (s Shell) reportApply(mode output.Mode, report applyReport, flags applyFlag
 			return err
 		}
 	}
-	var next string
+	return output.NextStep(w, applyNext(report, flags))
+}
+
+// applyNext is what to run after wso2 context apply.
+func applyNext(report applyReport, flags applyFlags) string {
 	switch {
 	case report.DryRun:
-		next = "Run the command without --dry-run to apply it."
+		return "Run the command without --dry-run to apply it."
 	case report.Selected == "":
-		next = "No context is selected. Run wso2 context use <name>, then wso2 login."
+		return "No context is selected. Run wso2 context use <name>, then wso2 login."
 	case flags.use != "":
-		next = "Run wso2 login."
+		return "Run wso2 login."
 	default:
-		next = fmt.Sprintf("Run wso2 login --context <name> for a context the file set up; %q stays "+
+		return fmt.Sprintf("Run wso2 login --context <name> for a context the file set up; %q stays "+
 			"selected.", report.Selected)
 	}
-	return output.NextStep(w, next)
 }
 
 // contextExport prints contexts in the input-file form: complete records, so
@@ -674,7 +703,7 @@ func (s Shell) contextExport(name string, mode output.Mode) error {
 		return contextNotFound(name)
 	}
 	if mode == output.ModeJSON {
-		return encodeContextJSON(s.Streams.Out, file)
+		return encodeJSON(s.Streams.Out, file)
 	}
 	data, err := json.Marshal(file)
 	if err != nil {
@@ -688,6 +717,19 @@ func (s Shell) contextExport(name string, mode output.Mode) error {
 	return err
 }
 
+// recordDrift is one record whose frozen values differ from what its
+// installed product's descriptor would produce now: the fact, and the command
+// that adopts the new values.
+type recordDrift struct {
+	fact, adopt string
+}
+
+// note is the drift as one sentence pair, as wso2 context show prints it.
+func (d recordDrift) note() string {
+	return d.fact + " If that was not set deliberately, adopt the new value with " + d.adopt +
+		", or by applying the context file again."
+}
+
 // driftNotes names every record whose frozen values differ from what its
 // installed product's descriptor would produce now, and the command that
 // adopts the new ones. A product update never edits a context by itself
@@ -695,30 +737,46 @@ func (s Shell) contextExport(name string, mode output.Mode) error {
 // something.
 func driftNotes(document contexts.Document, lookup descriptorLookup) []string {
 	var notes []string
+	for _, drift := range recordDrifts(document, lookup) {
+		notes = append(notes, drift.note())
+	}
+	return notes
+}
+
+func recordDrifts(document contexts.Document, lookup descriptorLookup) []recordDrift {
+	var drifts []recordDrift
 	for _, context := range document.Contexts {
 		for _, namespace := range slices.Sorted(maps.Keys(context.Products)) {
 			descriptor := lookup(namespace)
 			if descriptor == nil {
 				continue
 			}
-			for _, drift := range productDrift(namespace, *descriptor, context.Products[namespace],
-				namespace == context.Login.Product) {
-				notes = append(notes, fmt.Sprintf("The %q product on the %q context records %s. If that was "+
-					"not set deliberately, adopt the new value with wso2 context product add %s --url %s "+
-					"--replace --context %s, or by applying the context file again.",
-					namespace, context.Name, drift, namespace, context.Products[namespace].Endpoint, context.Name))
+			for _, drift := range productDrift(namespace, *descriptor, context) {
+				drifts = append(drifts, recordDrift{
+					fact: fmt.Sprintf("The %q product on the %q context records %s.", namespace, context.Name, drift),
+					adopt: fmt.Sprintf("wso2 context product add %s --url %s --replace --context %s",
+						namespace, context.Products[namespace].Endpoint, context.Name),
+				})
 			}
 		}
 	}
-	return notes
+	return drifts
 }
 
-// productDrift describes how a record differs from its descriptor's defaults,
-// in the members the descriptor alone decides.
-func productDrift(namespace string, descriptor modules.ProductDescriptor, product contexts.Product,
-	login bool) []string {
+// productDrift describes how a context's record of a product differs from
+// what its descriptor would write there now, in the members the descriptor
+// alone decides. On WSO2 Cloud the descriptor's grant is set aside (ADR 0022)
+// and the Cloud product table's scopes, where it states any, stand in for the
+// descriptor's. A scope list stated empty was stated on purpose, so it is not
+// drift.
+func productDrift(namespace string, descriptor modules.ProductDescriptor, context contexts.Context) []string {
+	product := context.Products[namespace]
+	cloud := context.WSO2Cloud()
+	if known := cloudProducts[namespace].scopes; cloud && known != nil {
+		descriptor.Scopes = known
+	}
 	var drifts []string
-	if !login && descriptor.Grant != "" {
+	if namespace != context.Login.Product && !cloud && descriptor.Grant != "" {
 		recorded := ""
 		if product.Grant != nil {
 			recorded = product.Grant.Kind
@@ -728,7 +786,8 @@ func productDrift(namespace string, descriptor modules.ProductDescriptor, produc
 				recorded, namespace, descriptor.Grant))
 		}
 	}
-	if len(descriptor.Scopes) > 0 && !sameScopes(product.Scopes, descriptor.Scopes) {
+	statedEmpty := product.Scopes != nil && len(product.Scopes) == 0
+	if len(descriptor.Scopes) > 0 && !statedEmpty && !sameScopes(product.Scopes, descriptor.Scopes) {
 		drifts = append(drifts, fmt.Sprintf("the scopes %q where the installed %s product now asks for %q",
 			strings.Join(product.Scopes, ","), namespace, strings.Join(descriptor.Scopes, ",")))
 	}

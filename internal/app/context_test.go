@@ -236,28 +236,29 @@ func TestContextCreateWithAURLAloneLogsInThroughTheLoginProduct(t *testing.T) {
 
 func TestContextCreateRefusals(t *testing.T) {
 	cases := map[string]struct {
-		args []string
-		code string
+		args   []string
+		code   string
+		status exit.Code
 	}{
-		"a login product alone": {[]string{"--login-product", "iam"}, "shell.missing_required_flag"},
-		"neither form":          {nil, "shell.missing_required_flag"},
+		"a login product alone": {[]string{"--login-product", "iam"}, "shell.missing_required_flag", exit.Usage},
+		"neither form":          {nil, "shell.missing_required_flag", exit.Usage},
 		"both forms": {[]string{"--login-product", "iam", "--url", thunderURL, "--issuer", thunderURL,
-			"--client-id", "x"}, "shell.conflicting_arguments"},
-		"an issuer without a client":    {[]string{"--issuer", thunderURL}, "shell.missing_required_flag"},
-		"thunder through an issuer":     {[]string{"--issuer", thunderURL, "--client-id", "x", "--provider", "thunder"}, "shell.conflicting_arguments"},
-		"a product that is no provider": {[]string{"--login-product", "api", "--url", apiURL}, "shell.invalid_argument"},
-		"an unknown provider":           {[]string{"--issuer", thunderURL, "--client-id", "x", "--provider", "okta"}, "shell.invalid_argument"},
+			"--client-id", "x"}, "shell.conflicting_arguments", exit.Usage},
+		"an issuer without a client":    {[]string{"--issuer", thunderURL}, "shell.missing_required_flag", exit.Usage},
+		"thunder through an issuer":     {[]string{"--issuer", thunderURL, "--client-id", "x", "--provider", "thunder"}, "shell.conflicting_arguments", exit.Usage},
+		"a product that is no provider": {[]string{"--login-product", "api", "--url", apiURL}, "shell.invalid_argument", exit.Usage},
+		"an unknown provider":           {[]string{"--issuer", thunderURL, "--client-id", "x", "--provider", "okta"}, "shell.invalid_argument", exit.Usage},
 		"a secret where a name belongs": {[]string{"--login-product", "iam", "--url", thunderURL,
-			"--client-secret-variable", "s3cr3t-value"}, "shell.invalid_argument"},
+			"--client-secret-variable", "s3cr3t-value"}, "shell.invalid_argument", exit.Usage},
 		"a missing product under --no-install": {[]string{"--login-product", "nosuch", "--url", thunderURL,
-			"--no-install"}, "shell.product_not_installed"},
+			"--no-install"}, "shell.product_not_installed", exit.NotFound},
 	}
 	for name, testCase := range cases {
 		t.Run(name, func(t *testing.T) {
 			shell, _, _ := newContextShell(t)
 			code, _, errOut := run(t, shell, append([]string{"context", "create", "local"}, testCase.args...)...)
-			if code != exit.Usage && code != exit.AuthPolicy {
-				t.Fatalf("exit %d, want a refusal: %s", code, errOut)
+			if code != testCase.status {
+				t.Fatalf("exit %d, want %d: %s", code, testCase.status, errOut)
 			}
 			if !strings.Contains(errOut, testCase.code) {
 				t.Errorf("stderr does not carry %s:\n%s", testCase.code, errOut)
@@ -273,12 +274,13 @@ func TestContextCreateRefusals(t *testing.T) {
 }
 
 func TestContextCreateRefusesATakenNameAndAnIllegalOne(t *testing.T) {
-	for _, name := range []string{"acme", "Acme", "a b", "1acme"} {
+	for name, want := range map[string]exit.Code{"acme": exit.Conflict, "Acme": exit.Usage, "a b": exit.Usage,
+		"1acme": exit.Usage} {
 		t.Run(name, func(t *testing.T) {
 			shell, _, _ := newContextShell(t)
 			installLogin(t, shell, oneContextDocument())
 			code, _, errOut := run(t, shell, "context", "create", name, "--login-product", "iam", "--url", thunderURL)
-			if code != exit.Usage {
+			if code != want {
 				t.Fatalf("exit %d: %s", code, errOut)
 			}
 			if strings.Contains(errOut, "remove it") {
@@ -323,7 +325,7 @@ func TestProductAddRefusesAnExistingProductWithoutReplace(t *testing.T) {
 	shell, _, _ := newContextShell(t)
 	localSetup(t, shell)
 	code, _, errOut := run(t, shell, "context", "product", "add", "api", "--url", apiURL)
-	if code != exit.Usage || !strings.Contains(errOut, "contexts.product_exists") {
+	if code != exit.Conflict || !strings.Contains(errOut, "contexts.product_exists") {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
 }
@@ -401,7 +403,7 @@ func TestProductRemoveEndsTheProductsOwnSessionFirst(t *testing.T) {
 	if err := store.Save(sibling, session.Session{Issuer: thunderURL, RefreshToken: "sibling-token"}); err != nil {
 		t.Fatal(err)
 	}
-	mustRun(t, shell, "context", "product", "remove", "reference")
+	mustRun(t, shell, "context", "product", "remove", "reference", "--yes")
 	if present, _ := store.Stored(sibling); present {
 		t.Error("the removed product's session was kept")
 	}
@@ -422,7 +424,7 @@ func TestProductRemoveRefusesTheLoginProduct(t *testing.T) {
 func TestProductRemoveTakesAGatewayAlone(t *testing.T) {
 	shell, _, _ := newContextShell(t)
 	localSetup(t, shell)
-	mustRun(t, shell, "context", "product", "remove", "api/gateway")
+	mustRun(t, shell, "context", "product", "remove", "api/gateway", "--yes")
 	api := contextNamed(t, loadDocument(t, shell), "local").Products["api"]
 	if api.Gateway != nil || api.Endpoint != apiURL {
 		t.Fatalf("api = %+v", api)
@@ -440,7 +442,7 @@ func TestContextDeleteEndsEverySessionAndClearsTheSelection(t *testing.T) {
 	if present, _ := store.Stored("local"); !present || len(loadDocument(t, shell).Contexts) != 1 {
 		t.Fatalf("the dry run changed something:\n%s", out)
 	}
-	mustRun(t, shell, "context", "delete", "local")
+	mustRun(t, shell, "context", "delete", "local", "--yes")
 	if present, _ := store.Stored("local"); present {
 		t.Error("the deleted context's login session was kept")
 	}
@@ -713,8 +715,8 @@ func TestContextUseIsRefusedForAnUnknownName(t *testing.T) {
 	shell, _, errOut := newShell(t)
 	installLogin(t, shell, oneContextDocument())
 
-	if code := shell.Run([]string{"context", "use", "nosuch"}); code != exit.Usage {
-		t.Fatalf("exit code = %d, want the usage class %d; stderr: %s", code, exit.Usage, errOut)
+	if code := shell.Run([]string{"context", "use", "nosuch"}); code != exit.NotFound {
+		t.Fatalf("exit code = %d, want the not-found class %d; stderr: %s", code, exit.NotFound, errOut)
 	}
 	if !strings.Contains(errOut.String(), "contexts.unknown_context") {
 		t.Errorf("stderr does not carry contexts.unknown_context:\n%s", errOut)
@@ -817,9 +819,9 @@ func TestEveryContextSubcommandRendersJSON(t *testing.T) {
 		"current":        {"context", "current", "--output", "json"},
 		"show":           {"context", "show", "--output", "json"},
 		"rename":         {"context", "rename", "beta", "gamma", "--output", "json"},
-		"delete":         {"context", "delete", "beta", "--output", "json"},
+		"delete":         {"context", "delete", "beta", "--yes", "--output", "json"},
 		"product add":    {"context", "product", "add", "reference", "--url", "https://r.example", "--output", "json"},
-		"product remove": {"context", "product", "remove", "orders", "--output", "json"},
+		"product remove": {"context", "product", "remove", "orders", "--yes", "--output", "json"},
 		"export":         {"context", "export", "--output", "json"},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -21,8 +21,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -34,6 +36,7 @@ import (
 	"github.com/wso2/wso2-cli/internal/catalog"
 	"github.com/wso2/wso2-cli/internal/contexts"
 	"github.com/wso2/wso2-cli/internal/output"
+	"github.com/wso2/wso2-cli/internal/runlog"
 	"github.com/wso2/wso2-cli/sdk/problem"
 )
 
@@ -53,16 +56,16 @@ const (
 	checkSession     = "session"
 	checkIssuer      = "issuer"
 	checkCatalog     = "catalog"
+	checkLastRun     = "last-run"
+	checkRunLog      = "run-log"
 )
 
 // The outcomes a check reports.
 //
-// none is the session check's word for a configured context nobody is logged
-// in to. That state needed a fourth word because the other three each say
-// something untrue of it: pass claims a session exists, fail claims the
-// machine is broken when being logged out is the state a confirmed
-// wso2 logout deliberately leaves behind, and not-applicable claims the check
-// could not be asked, when in fact it ran and established the absence.
+// none is the session check's word for products with no session of their
+// own while the login session stands: each is established when a command
+// first needs it, so pass would claim a session that does not exist and fail
+// a fault that is not one. A context with no login session at all fails.
 const (
 	statusPass          = "pass"
 	statusFail          = "fail"
@@ -73,6 +76,10 @@ const (
 	// not a failure: a product update changes nothing until a context is
 	// applied again (ADR 0016), and a value set deliberately differs too.
 	statusDiffers = "differs"
+	// statusNotice is the last-run check's word for an earlier run that
+	// failed. It is not this machine's health and never decides doctor's
+	// exit; it points at where that run's record is kept.
+	statusNotice = "notice"
 )
 
 // severityRank orders the checks whose failure can decide the exit status,
@@ -136,7 +143,6 @@ func (s Shell) doctorCommand() *cobra.Command {
 	// doctor reports ON a selected context, so naming one with --context is
 	// meaningful, and its findings are read by scripts as much as by a person.
 	declareContextFlag(command.Flags())
-	declareOutputFlag(command.Flags())
 	return command
 }
 
@@ -207,11 +213,18 @@ func (s Shell) doctor(command *cobra.Command, online bool) error {
 	default:
 		findings = append(findings, passFinding(checkContext,
 			nameDocument("the context document is valid", documentPath)))
-		if notes := driftNotes(document, s.installedDescriptors()); len(notes) > 0 {
+		if drifts := recordDrifts(document, s.installedDescriptors()); len(drifts) > 0 {
+			facts := make([]string, len(drifts))
+			adopt := make([]string, len(drifts))
+			for i, drift := range drifts {
+				facts[i], adopt[i] = drift.fact, drift.adopt
+			}
+			// The commands are in the recovery, which is renamed to the name
+			// the shell was invoked as; the detail is data and is not.
 			findings = append(findings, doctorFinding{Check: checkDefaults, Status: statusDiffers,
-				Detail: strings.Join(notes, " "),
-				Recovery: "Re-apply the context file with wso2 context apply -f <file> --dry-run to see " +
-					"the change, then without --dry-run to adopt it."})
+				Detail: strings.Join(facts, " ") + " If that was set deliberately, nothing needs doing.",
+				Recovery: "To adopt the new values, run " + strings.Join(adopt, "; ") +
+					", or apply the context file again with wso2 context apply -f <file>."})
 		} else {
 			findings = append(findings, passFinding(checkDefaults,
 				"every product record matches what its installed product would write"))
@@ -252,11 +265,18 @@ func (s Shell) doctor(command *cobra.Command, online bool) error {
 		findings = append(findings, notApplicableFinding(checkSession,
 			"the context document could not be read, so no credential reference could be resolved"))
 	case len(document.Contexts) == 0:
-		findings = append(findings, notApplicableFinding(checkSession,
-			"no context is configured, so there is no session to check"))
+		// Nothing can run on a machine with no context, so the check fails
+		// rather than calling the absence not-applicable (ADR 0024).
+		typed := problem.New(problem.CategoryAuthPolicy, "auth.login_required",
+			"no context is configured, so nothing is signed in").WithRecovery(contextSetupHint)
+		failures[checkSession] = typed
+		findings = append(findings, failFinding(checkSession, typed))
 	case contextName == "" && document.DefaultContext == "":
-		findings = append(findings, notApplicableFinding(checkSession,
-			"no context is selected, so there is no session to check"))
+		typed := problem.New(problem.CategoryAuthPolicy, "auth.context_not_selected",
+			"no context is selected, so no command has a sign-in to run with").
+			WithRecovery("Run wso2 context use <name> to select one; wso2 context list shows them.")
+		failures[checkSession] = typed
+		findings = append(findings, failFinding(checkSession, typed))
 	default:
 		chosen, selErr := document.Select(contextName)
 		if selErr != nil {
@@ -278,6 +298,11 @@ func (s Shell) doctor(command *cobra.Command, online bool) error {
 		default:
 			var missing []string
 			for _, access := range selected.Identity.Accesses() {
+				// The platform session is established by the first project
+				// command, not by a login, so its absence is no finding.
+				if selected.Identity.IsPlatform(access.Namespace) {
+					continue
+				}
 				name := access.Namespace
 				if name == "" {
 					name = "the login session"
@@ -295,11 +320,25 @@ func (s Shell) doctor(command *cobra.Command, online bool) error {
 					missing = nil
 					break
 				}
+				if !stored && access.SessionRef == selected.Identity.LoginAccess().SessionRef {
+					// No login session means no product command can run, so
+					// the check fails, with the class a command refused for
+					// no login exits with.
+					typed := problem.New(problem.CategoryAuthPolicy, "auth.login_required",
+						fmt.Sprintf("the %q context is not logged in: no login session is stored for it",
+							selected.Context.Name)).
+						WithRecovery("Run wso2 login to log in.")
+					failures[checkSession] = typed
+					findings = append(findings, failFinding(checkSession, typed))
+					missing = nil
+					break
+				}
 				if !stored {
-					// A product nobody is logged in to is a normal state, not
-					// a health fault: a confirmed wso2 logout leaves exactly
-					// this machine behind. Only absence is normal; an entry
-					// that exists but cannot be read still fails.
+					// A product session is established when a command first
+					// needs it, so a product without one while the login
+					// session stands is a state, not a fault. Only absence
+					// is normal; an entry that exists but cannot be read
+					// still fails.
 					missing = append(missing, name)
 					continue
 				}
@@ -338,6 +377,13 @@ func (s Shell) doctor(command *cobra.Command, online bool) error {
 		}
 	}
 
+	if finding, failed := s.lastRunFinding(root); failed {
+		findings = append(findings, finding)
+	}
+	if finding, unwritable := s.runLogFinding(root); unwritable {
+		findings = append(findings, finding)
+	}
+
 	if writeErr := renderDoctorReport(s.Streams.Out, mode, findings); writeErr != nil {
 		return writeErr
 	}
@@ -347,7 +393,11 @@ func (s Shell) doctor(command *cobra.Command, online bool) error {
 // renderDoctorReport writes every finding, in table or JSON form.
 func renderDoctorReport(w io.Writer, mode output.Mode, findings []doctorFinding) error {
 	if mode == output.ModeJSON {
-		return encodeContextJSON(w, doctorReport{Checks: findings})
+		var recoveries []string
+		for _, finding := range findings {
+			recoveries = append(recoveries, finding.Recovery)
+		}
+		return encodeJSONWithNext(w, doctorReport{Checks: findings}, strings.Join(recoveries, " "))
 	}
 	// A recovery is a sentence with a command in it; as a column it stretched
 	// every row past the terminal's width, so each is a line after the table.
@@ -488,4 +538,63 @@ func nameDocument(detail, path string) string {
 		return detail
 	}
 	return fmt.Sprintf("%s (context document: %s)", detail, path)
+}
+
+// lastRunFinding reports the newest earlier run when it failed, pointing at
+// the run log that recorded it. Earlier doctor runs are passed over: a doctor
+// that failed has already said why.
+func (s Shell) lastRunFinding(root string) (doctorFinding, bool) {
+	current := ""
+	if s.invocation != nil {
+		current = s.invocation.runID
+	}
+	run, found := runlog.LastFinished(root, func(run runlog.Run) bool {
+		return run.Invocation == current || run.Command == recordedCommand("doctor")
+	})
+	if !found || run.ExitCode == 0 {
+		return doctorFinding{}, false
+	}
+	detail := fmt.Sprintf("the last run, %s at %s, exited %d", run.Command,
+		run.Time.Local().Format(time.DateTime), run.ExitCode)
+	if run.Problem != "" {
+		detail += " with " + run.Problem
+	}
+	return doctorFinding{
+		Check:  checkLastRun,
+		Status: statusNotice,
+		Detail: detail,
+		Recovery: fmt.Sprintf("Run it again with WSO2_DEBUG=1 to record its diagnostics, then read %s.",
+			runlog.Path(root)),
+	}, true
+}
+
+// runLogFinding reports a run log this run could not open. Every run is
+// silent about it, so a read-only home is not noisy; this is where it is said
+// once. It never decides doctor's exit status.
+func (s Shell) runLogFinding(root string) (doctorFinding, bool) {
+	if s.invocation == nil {
+		return doctorFinding{}, false
+	}
+	err := s.invocation.runLogErr
+	if err == nil && s.invocation.runLog != nil {
+		err = s.invocation.runLog.Err()
+	}
+	if err == nil {
+		return doctorFinding{}, false
+	}
+	reason, target := err.Error(), filepath.Dir(runlog.Path(root))
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		reason, target = pathErr.Err.Error(), pathErr.Path
+	}
+	recovery := fmt.Sprintf("Make %s a directory you can write to, or set WSO2_HOME to a state root you own.", target)
+	if strings.HasPrefix(filepath.Base(target), filepath.Base(runlog.Path(root))) {
+		recovery = fmt.Sprintf("Make %s writable by you, or remove it; the next run creates it again.", target)
+	}
+	return doctorFinding{
+		Check:    checkRunLog,
+		Status:   statusNotice,
+		Detail:   fmt.Sprintf("runs are not recorded, because %s cannot be written (%s)", target, reason),
+		Recovery: recovery,
+	}, true
 }

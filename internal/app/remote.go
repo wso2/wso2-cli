@@ -48,7 +48,7 @@ const (
 func (s Shell) remoteCommand() *cobra.Command {
 	command := &cobra.Command{
 		Use:                   "remote <subcommand>",
-		Short:                 "Reach a deployed environment's dependencies from this machine.",
+		Short:                 "Open tunnels to a deployed environment's dependencies from this machine.",
 		Long:                  remoteRecovery,
 		DisableFlagsInUseLine: true,
 		RunE: func(command *cobra.Command, args []string) error {
@@ -68,7 +68,7 @@ func (s Shell) remoteConnectCommand() *cobra.Command {
 	var params remote.ConnectParams
 	command := &cobra.Command{
 		Use:   "connect <workload.yaml>",
-		Short: "Tunnel a workload's dependencies to this machine and start a subshell.",
+		Short: "Open tunnels to a workload's dependencies and start a subshell.",
 		Long: "Reads the workload file, merges its dependencies over the ones the environment's deployed release " +
 			"already binds (the file wins), asks the broker to resolve them, opens a local port for each remote " +
 			"dependency, and starts a subshell whose environment points at those ports. The session renews itself. " +
@@ -77,7 +77,7 @@ func (s Shell) remoteConnectCommand() *cobra.Command {
 			" whose url is the broker's base URL. " +
 			"Run wso2 login again after adding it: the login then asks for the scopes the broker checks (" +
 			strings.Join(contexts.RemoteConnectScopes(), ", ") + ").",
-		Args: exactlyOneArgument("one workload file", remoteConnectUsage),
+		Args: exactlyOneArgument("one workload file", remoteConnectUsage, remoteConnectUsage),
 		RunE: func(command *cobra.Command, args []string) error {
 			params.WorkloadPath = args[0]
 			contextName := ""
