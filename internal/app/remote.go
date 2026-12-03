@@ -145,11 +145,17 @@ func (s Shell) remoteConnect(contextName string, params remote.ConnectParams) er
 		HTTPClient: trustedhttp.Client(&http.Client{Timeout: remote.CallTimeout}),
 	}
 
-	// Tunnels live for the session; Ctrl-C or SIGTERM tears everything down.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := remoteSessionContext()
 	defer stop()
 	err = remote.New(api, tokens, "wso2-cli/"+version.Shell()).Connect(ctx, params, s.Streams.Out)
 	return remoteProblem(err)
+}
+
+// remoteSessionContext is the context a session's tunnels live for. Ctrl-C,
+// SIGTERM, or SIGHUP from a closed terminal ends it, so the session's deferred
+// cleanup runs and removes the files it wrote.
+func remoteSessionContext() (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 }
 
 // remoteProduct returns the context's remote product, refusing a context that
