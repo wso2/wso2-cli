@@ -262,6 +262,24 @@ func TestDialTunnelStillPinsTheAgentCertificateOverWebSocket(t *testing.T) {
 	}
 }
 
+func TestDialTunnelRequiresTheAgentCABundle(t *testing.T) {
+	b := newBridge(t)
+	ctx, cancel := contextWithTestTimeout(t)
+	defer cancel()
+
+	c, err := DialTunnel(ctx, b.endpoint(), "", testServerName, func() string { return "cap" }, b.options("tok"))
+	if err == nil {
+		_ = c.Close()
+		t.Fatal("DialTunnel without a CA bundle: want an error")
+	}
+	if !strings.Contains(err.Error(), "CA bundle") {
+		t.Errorf("error %q does not name the missing CA bundle", err)
+	}
+	if got := b.attempts.Load(); got != 0 {
+		t.Errorf("attempts = %d, want 0 (nothing is dialed without a CA bundle)", got)
+	}
+}
+
 func contextWithTestTimeout(t *testing.T) (context.Context, context.CancelFunc) {
 	t.Helper()
 	return context.WithTimeout(context.Background(), 10*time.Second)

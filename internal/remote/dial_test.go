@@ -18,6 +18,7 @@ package remote
 
 import (
 	"context"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -53,6 +54,7 @@ func TestAgentDialerPresentsTheTokenToTheBridge(t *testing.T) {
 	// request is what is under test.
 	_, err := dialer.Dial(ctx, remoteconnect.AgentEndpoint{
 		Endpoint: "wss" + strings.TrimPrefix(server.URL, "https") + "/connect", ServerName: "agent.remote-connect",
+		CABundle: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})),
 	}, func() string { return "cap" })
 	if err == nil {
 		t.Fatal("want the dial to fail without an agent behind the bridge")

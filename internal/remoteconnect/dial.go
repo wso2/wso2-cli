@@ -65,17 +65,19 @@ type DialOptions struct {
 //
 // Either way the agent presents its own self-signed certificate rather than one from a
 // gateway CA, so the client pins caBundle and verifies against serverName (a fixed SAN
-// baked into the cert, decoupled from the runtime address). If caBundle is empty, the
-// system roots are used.
+// baked into the cert, decoupled from the runtime address). The agent's certificate
+// is never checked against the system roots, so an empty caBundle is refused before
+// anything is dialed.
 func DialTunnel(ctx context.Context, endpoint, caBundle, serverName string, capability func() string, opts DialOptions) (*TunnelClient, error) {
-	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
-	if caBundle != "" {
-		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM([]byte(caBundle)) {
-			return nil, errors.New("remoteconnect: invalid agent CA bundle")
-		}
-		tlsCfg.RootCAs = pool
+	if strings.TrimSpace(caBundle) == "" {
+		return nil, errors.New("remoteconnect: resolve returned no CA bundle for the remote-agent; " +
+			"its certificate cannot be verified")
 	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM([]byte(caBundle)) {
+		return nil, errors.New("remoteconnect: invalid agent CA bundle")
+	}
+	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool}
 	if serverName != "" {
 		tlsCfg.ServerName = serverName
 	}
