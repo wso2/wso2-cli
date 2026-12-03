@@ -47,6 +47,8 @@ var actionVerbs = []string{
 	"deploy", "invoke", "publish", "status",
 	"apply", "call", "export", "install", "login", "logout", "promote",
 	"redeploy", "rename", "run", "stop", "use",
+	// connect: remote connect, named as OpenChoreo names it (occ remote connect).
+	"connect",
 }
 
 var rejectedVerbs = map[string]string{
