@@ -25,6 +25,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"io"
 	"math/big"
 	"net"
@@ -247,6 +248,22 @@ func TestDialTunnelDoesNotRetryARefusedToken(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "401") {
 		t.Errorf("error %q does not carry the status", err)
+	}
+}
+
+func TestDialTunnelReportsTheStatusOfARefusedUpgrade(t *testing.T) {
+	b := newBridge(t)
+	b.refuse = func(int32) int { return http.StatusForbidden }
+	ctx, cancel := contextWithTestTimeout(t)
+	defer cancel()
+
+	_, err := DialTunnel(ctx, b.endpoint(), b.identity.caPEM, testServerName, func() string { return "cap" }, b.options("tok"))
+	var refused *UpgradeRefusedError
+	if !errors.As(err, &refused) {
+		t.Fatalf("error %v is not an UpgradeRefusedError", err)
+	}
+	if refused.StatusCode != http.StatusForbidden {
+		t.Errorf("StatusCode = %d, want 403", refused.StatusCode)
 	}
 }
 

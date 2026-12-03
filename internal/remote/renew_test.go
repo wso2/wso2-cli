@@ -110,6 +110,14 @@ func unitFixture(t *testing.T, out *syncBuf) (*remoteUnit, *[]string) {
 	return u, &dialed
 }
 
+// mustAdopt adopts resp, failing the test on a refusal no retry can mend.
+func mustAdopt(t *testing.T, u *remoteUnit, resp *remoteconnect.ResolveResponse) {
+	t.Helper()
+	if _, refused := u.adopt(context.Background(), resp); refused != nil {
+		t.Fatalf("adopt: %v", refused)
+	}
+}
+
 func startLocalEcho(t *testing.T) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -138,7 +146,7 @@ func TestAdoptSwapsCapabilityForSubsequentStreams(t *testing.T) {
 	if got := u.cap(); got != initialCapability {
 		t.Fatalf("initial capability = %q", got)
 	}
-	u.adopt(context.Background(), &remoteconnect.ResolveResponse{
+	mustAdopt(t, u, &remoteconnect.ResolveResponse{
 		Capability: "capability-2",
 		Targets: []remoteconnect.ResolvedTarget{
 			{Key: "res/postgres/primary", Proto: "tcp", AgentID: "dp-a"},
@@ -169,7 +177,7 @@ func TestAdoptRefusesRevokedTarget(t *testing.T) {
 	out := &syncBuf{}
 	u, _ := unitFixture(t, out)
 
-	u.adopt(context.Background(), &remoteconnect.ResolveResponse{
+	mustAdopt(t, u, &remoteconnect.ResolveResponse{
 		Capability: "capability-2",
 		Targets:    nil, // no longer authorized
 	})
@@ -183,7 +191,7 @@ func TestAdoptRefusesRevokedTarget(t *testing.T) {
 	}
 
 	// And it recovers if the grant comes back.
-	u.adopt(context.Background(), &remoteconnect.ResolveResponse{
+	mustAdopt(t, u, &remoteconnect.ResolveResponse{
 		Capability: "capability-3",
 		Targets: []remoteconnect.ResolvedTarget{
 			{Key: "res/postgres/primary", Proto: "tcp", AgentID: "dp-a"},
@@ -206,7 +214,7 @@ func TestAdoptDialsNewAgentForMovedTarget(t *testing.T) {
 	out := &syncBuf{}
 	u, dialed := unitFixture(t, out)
 
-	u.adopt(context.Background(), &remoteconnect.ResolveResponse{
+	mustAdopt(t, u, &remoteconnect.ResolveResponse{
 		Capability: "capability-2",
 		Targets: []remoteconnect.ResolvedTarget{
 			{Key: "res/postgres/primary", Proto: "tcp", AgentID: "dp-b"},
@@ -266,11 +274,11 @@ func TestAdoptRetriesAgentAfterFailedRedial(t *testing.T) {
 		Agents: map[string]remoteconnect.AgentEndpoint{"dp-a": {ServerName: "dp-a2.remote-connect"}},
 	}
 
-	u.adopt(context.Background(), moved)
+	mustAdopt(t, u, moved)
 	mu.Lock()
 	refuse = false
 	mu.Unlock()
-	u.adopt(context.Background(), moved)
+	mustAdopt(t, u, moved)
 
 	mu.Lock()
 	got := append([]string(nil), attempts...)
@@ -299,8 +307,8 @@ func TestAdoptWarnsAboutUnboundTarget(t *testing.T) {
 		},
 		Agents: map[string]remoteconnect.AgentEndpoint{"dp-a": {ServerName: "dp-a.remote-connect"}},
 	}
-	u.adopt(context.Background(), next)
-	u.adopt(context.Background(), next)
+	mustAdopt(t, u, next)
+	mustAdopt(t, u, next)
 
 	got := out.String()
 	if !strings.Contains(got, "res/redis/primary") || !strings.Contains(got, "new dependency") {
@@ -336,6 +344,61 @@ func TestRenewStopsOnTerminalRefusal(t *testing.T) {
 	}
 	if got := out.String(); !strings.Contains(got, "wso2 login") {
 		t.Errorf("a 401 should point at `wso2 login`, got %q", got)
+	}
+}
+
+// A bridge that refuses the token when a moved agent is re-dialed will refuse it
+// again, so the renewer stops and names the remedy instead of retrying.
+func TestRenewStopsWhenTheBridgeRefusesTheRedial(t *testing.T) {
+	out := &syncBuf{}
+	echo := startLocalEcho(t)
+	var mu sync.Mutex
+	dials := 0
+	dial := func(context.Context, remoteconnect.AgentEndpoint, func() string) (tunnel, error) {
+		mu.Lock()
+		dials++
+		mu.Unlock()
+		return nil, bridgeRefusal{status: http.StatusForbidden, cause: errors.New("bridge answered 403")}
+	}
+	u := newRemoteUnit(
+		remoteconnect.ResolveRequest{Project: "doclet", Component: "doc"},
+		&remoteconnect.ResolveResponse{
+			Capability: initialCapability,
+			Targets:    []remoteconnect.ResolvedTarget{{Key: "res/postgres/primary", Proto: "tcp", AgentID: "dp-a"}},
+			Agents:     map[string]remoteconnect.AgentEndpoint{"dp-a": {ServerName: "dp-a.remote-connect"}},
+		}, out, dial)
+	u.minInterval = time.Millisecond
+	u.maxRetry = time.Millisecond
+	u.renewAfter = time.Millisecond
+	u.installTunnel("dp-a", &fakeTunnel{addr: echo})
+
+	moved := resolveStep{resp: &remoteconnect.ResolveResponse{
+		Capability:        "capability-2",
+		Targets:           []remoteconnect.ResolvedTarget{{Key: "res/postgres/primary", Proto: "tcp", AgentID: "dp-b"}},
+		Agents:            map[string]remoteconnect.AgentEndpoint{"dp-b": {ServerName: "dp-b.remote-connect"}},
+		RenewAfterSeconds: 1,
+	}}
+	r := &scriptedResolver{steps: []resolveStep{moved, moved, moved}}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	stopped := make(chan struct{})
+	go func() { u.renew(ctx, r); close(stopped) }()
+	select {
+	case <-stopped:
+	case <-ctx.Done():
+		t.Fatal("renewer did not stop when the bridge refused the token")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if dials != 1 {
+		t.Errorf("dials = %d, want 1", dials)
+	}
+	if u.renewing() {
+		t.Error("the unit still reports itself as renewing")
+	}
+	if got := out.String(); !strings.Contains(got, "session ended") || !strings.Contains(got, "access") {
+		t.Errorf("output does not say the session ended and why:\n%s", got)
 	}
 }
 

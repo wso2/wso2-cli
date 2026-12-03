@@ -146,6 +146,9 @@ func dialWebSocket(ctx context.Context, endpoint string, opts DialOptions) (net.
 			err = fmt.Errorf("%w (bridge answered %s)", err, resp.Status)
 		}
 		if !retryableDial(resp) {
+			if resp != nil {
+				err = &UpgradeRefusedError{StatusCode: resp.StatusCode, Err: err}
+			}
 			return nil, fmt.Errorf("remoteconnect: dial remote-connect bridge %s: %w", endpoint, err)
 		}
 		select {
@@ -156,6 +159,16 @@ func dialWebSocket(ctx context.Context, endpoint string, opts DialOptions) (net.
 		wait = min(wait*2, ceiling)
 	}
 }
+
+// UpgradeRefusedError is a WebSocket upgrade the bridge answered with a status that a
+// retry cannot change, such as a refused token.
+type UpgradeRefusedError struct {
+	StatusCode int
+	Err        error
+}
+
+func (e *UpgradeRefusedError) Error() string { return e.Err.Error() }
+func (e *UpgradeRefusedError) Unwrap() error { return e.Err }
 
 // websocketDialer builds the upgrade dialer from the transport of client, so a caller
 // that pins roots or routes through a proxy for HTTP gets the same for the bridge. A

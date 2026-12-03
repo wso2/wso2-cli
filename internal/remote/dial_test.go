@@ -19,6 +19,7 @@ package remote
 import (
 	"context"
 	"encoding/pem"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -77,5 +78,31 @@ func TestAgentDialerNeedsAnEndpointAndAToken(t *testing.T) {
 	failing := AgentDialer{Token: func(context.Context) (string, error) { return "", context.DeadlineExceeded }}
 	if _, err := failing.Dial(context.Background(), remoteconnect.AgentEndpoint{Endpoint: "x:1"}, nil); err == nil {
 		t.Error("no token: want an error")
+	}
+}
+
+func TestAgentDialerTreatsARefusedBridgeUpgradeAsTerminal(t *testing.T) {
+	t.Setenv(agentEndpointOverrideEnv, "")
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+		}))
+		dialer := AgentDialer{Token: staticToken("t"), HTTPClient: server.Client()}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_, err := dialer.Dial(ctx, remoteconnect.AgentEndpoint{
+			Endpoint: "wss" + strings.TrimPrefix(server.URL, "https") + "/connect", ServerName: "agent.remote-connect",
+			CABundle: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})),
+		}, func() string { return "cap" })
+		cancel()
+		server.Close()
+		var terminal Terminated
+		if !errors.As(err, &terminal) || !terminal.Terminal() {
+			t.Errorf("status %d: error %v is not terminal", status, err)
+			continue
+		}
+		want := map[int]string{http.StatusUnauthorized: "wso2 login", http.StatusForbidden: "access"}[status]
+		if !strings.Contains(terminal.Reason(), want) {
+			t.Errorf("status %d: reason %q does not mention %q", status, terminal.Reason(), want)
+		}
 	}
 }

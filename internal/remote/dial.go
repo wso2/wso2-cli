@@ -69,7 +69,32 @@ func (a AgentDialer) Dial(ctx context.Context, agent remoteconnect.AgentEndpoint
 	client, err := remoteconnect.DialTunnel(ctx, endpoint, agent.CABundle, agent.ServerName, capability,
 		remoteconnect.DialOptions{BearerToken: token, UserAgent: a.UserAgent, HTTPClient: a.HTTPClient})
 	if err != nil {
-		return nil, fmt.Errorf("connect to remote-agent %s (%s): %w", endpoint, agent.ServerName, err)
+		err = fmt.Errorf("connect to remote-agent %s (%s): %w", endpoint, agent.ServerName, err)
+		var refused *remoteconnect.UpgradeRefusedError
+		if errors.As(err, &refused) &&
+			(refused.StatusCode == http.StatusUnauthorized || refused.StatusCode == http.StatusForbidden) {
+			return nil, bridgeRefusal{status: refused.StatusCode, cause: err}
+		}
+		return nil, err
 	}
 	return client, nil
+}
+
+// bridgeRefusal is a bridge that refused the token (401) or the caller's access
+// (403). Neither changes on retry, so it is Terminated.
+type bridgeRefusal struct {
+	status int
+	cause  error
+}
+
+func (e bridgeRefusal) Error() string { return e.cause.Error() }
+func (e bridgeRefusal) Unwrap() error { return e.cause }
+func (bridgeRefusal) Terminal() bool  { return true }
+func (e bridgeRefusal) Reason() string {
+	if e.status == http.StatusUnauthorized {
+		return "the remote-connect bridge no longer accepts your login; run `" + loginCommand +
+			"`, then restart `" + connectCommand + "`"
+	}
+	return "the remote-connect bridge refused access; check that your role in the organization " +
+		"still allows remote connect, then restart `" + connectCommand + "`"
 }

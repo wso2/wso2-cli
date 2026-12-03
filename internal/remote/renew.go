@@ -263,12 +263,13 @@ func (u *remoteUnit) openStream(key string) (net.Conn, error) {
 var errRevoked = errors.New("no longer authorized in this environment")
 
 // adopt reconciles a renewal's result into the unit, swaps in the new capability, and
-// reports how many agents it could not reach.
+// reports how many agents it could not reach. A re-dial refused in a way no retry can
+// mend is returned as refused, and nothing from resp is adopted.
 //
 // Tunnels are dialed before the capability is swapped: the new capability's targets name
 // the new agent namespaces, and an agent refuses a target belonging to another
 // namespace, so swapping first would break every connection opened in between.
-func (u *remoteUnit) adopt(ctx context.Context, resp *remoteconnect.ResolveResponse) int {
+func (u *remoteUnit) adopt(ctx context.Context, resp *remoteconnect.ResolveResponse) (unreached int, refused Terminated) {
 	newLive := make(map[string]string, len(resp.Targets))
 	for _, t := range resp.Targets {
 		newLive[t.Key] = t.AgentID
@@ -290,9 +291,15 @@ func (u *remoteUnit) adopt(ctx context.Context, resp *remoteconnect.ResolveRespo
 	u.mu.RUnlock()
 
 	dialed := map[string]tunnel{}
-	unreached := 0
 	for agentID, endpoint := range needed {
 		tn, err := u.dial(ctx, endpoint, u.cap)
+		var terminal Terminated
+		if errors.As(err, &terminal) && terminal.Terminal() {
+			for _, opened := range dialed {
+				_ = opened.Close()
+			}
+			return 0, terminal
+		}
 		if err != nil {
 			unreached++
 			// Leave the old tunnel in place: a failed re-dial must not take down a
@@ -345,7 +352,7 @@ func (u *remoteUnit) adopt(ctx context.Context, resp *remoteconnect.ResolveRespo
 	u.capability = resp.Capability
 	u.live = newLive
 	u.absorbTiming(resp)
-	return unreached
+	return unreached, nil
 }
 
 // needsRenewal reports whether this unit owns a listener. A fetch-only workload read its
@@ -440,7 +447,14 @@ func (u *remoteUnit) renew(ctx context.Context, resolver Resolver) {
 
 		// An unreached agent cannot serve its keys, so retry on the error cadence instead
 		// of waiting out a full renewal interval.
-		if unreached := u.adopt(ctx, resp); unreached > 0 {
+		unreached, refused := u.adopt(ctx, resp)
+		if refused != nil {
+			_, _ = fmt.Fprintf(u.out, "  ! session ended for %s/%s: %s\n",
+				u.req.Project, u.req.Component, refused.Reason())
+			u.stopRenewing()
+			return
+		}
+		if unreached > 0 {
 			failures++
 			wait = u.retryInterval(failures)
 			continue
