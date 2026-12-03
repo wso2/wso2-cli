@@ -179,12 +179,23 @@ func (d *Remote) Connect(ctx context.Context, p ConnectParams, out io.Writer) er
 		}
 		printEnvBindings(out, s.overrides, s.sensitive, show)
 		_, _ = fmt.Fprintln(out, "\nTunnels open. The session renews automatically; press Ctrl-C to disconnect.")
+		printSharedPortsNotice(out, s)
 		<-ctx.Done()
 		return nil
 	}
 
 	_, _ = fmt.Fprintln(out, "\nTunnels open. The session renews automatically; exit the shell to disconnect.")
+	printSharedPortsNotice(out, s)
 	return d.RunShell(ctx, mergeEnv(os.Environ(), s.overrides))
+}
+
+// printSharedPortsNotice says that the local listeners are not private to this
+// process: they bind 127.0.0.1 with no credential of their own.
+func printSharedPortsNotice(out io.Writer, s *session) {
+	if len(s.listeners) == 0 {
+		return
+	}
+	_, _ = fmt.Fprintln(out, "Note: any program on this machine can use the local ports while the tunnels are open.")
 }
 
 // session is the mutable state one invocation accumulates.

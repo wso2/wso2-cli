@@ -272,6 +272,26 @@ func TestConnectPrintEnvRedactsFetchedValuesUnlessShown(t *testing.T) {
 	}
 }
 
+func TestConnectSaysTheLocalPortsAreOpenToOtherProgramsOnThisMachine(t *testing.T) {
+	for _, printEnv := range []bool{false, true} {
+		broker := &fakeBroker{t: t, linksBody: ordersLinks, resolve: ordersResponse()}
+		remote, _, _ := connectFixture(t, broker)
+		remote.RunShell = func(context.Context, []string) error { return nil }
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		var out strings.Builder
+		err := remote.Connect(ctx, ConnectParams{
+			WorkloadPath: writeWorkload(t, ordersWorkload), Environment: "development", PrintEnv: printEnv,
+		}, &out)
+		cancel()
+		if err != nil {
+			t.Fatalf("Connect: %v", err)
+		}
+		if !strings.Contains(out.String(), "any program on this machine can use the local ports") {
+			t.Errorf("printEnv=%v: no notice about who can use the local ports:\n%s", printEnv, out.String())
+		}
+	}
+}
+
 func TestConnectNeedsAnEnvironmentAndAWorkloadWithDependencies(t *testing.T) {
 	remote, _, _ := connectFixture(t, &fakeBroker{t: t, resolve: ordersResponse()})
 	if err := remote.Connect(context.Background(), ConnectParams{WorkloadPath: writeWorkload(t, ordersWorkload)}, io.Discard); err == nil {
