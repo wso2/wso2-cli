@@ -356,7 +356,8 @@ func deploymentShow(command *cobra.Command, flags *integrationEnvironmentFlags) 
 		if err != nil {
 			return result.Result{}, err
 		}
-		next := "Run choreo intg integration deployment list " + named + " to see every environment."
+		next := "Run choreo intg integration endpoint list " + named + " --env " + env.ID +
+			" to see its URLs there, or choreo intg integration deployment list " + named + " to see every environment."
 		reason := ""
 		if d.deployed() && d.Status == "ERROR" {
 			reason = releaseFailure(ctx, client, integrationID, env.ID)
@@ -505,7 +506,8 @@ func integrationDeploy(command *cobra.Command, flags *integrationDeployFlags) mo
 				return result.Result{}, err
 			}
 			release, status = running.Release, running.Status
-			next = "Run choreo intg integration logs " + named + " --env " + env.ID + " to see what it does."
+			next = "Run choreo intg integration endpoint list " + named + " --env " + env.ID + " to see its URLs, or " +
+				"choreo intg integration logs " + named + " --env " + env.ID + " to see what it does."
 		}
 		return withIntegrationConsole(result.New(DeploySchema).
 			With("integration", "Integration", integrationID).
@@ -645,7 +647,8 @@ func integrationPromote(command *cobra.Command, flags *integrationPromoteFlags) 
 				return result.Result{}, err
 			}
 			status = running.Status
-			next = "Run choreo intg integration logs " + named + " --env " + to.ID + " to see what it does."
+			next = "Run choreo intg integration endpoint list " + named + " --env " + to.ID + " to see its URLs, or " +
+				"choreo intg integration logs " + named + " --env " + to.ID + " to see what it does."
 		}
 		return result.New(PromotionSchema).
 			With("integration", "Integration", integrationID).
@@ -765,7 +768,8 @@ func integrationRedeploy(command *cobra.Command, flags *integrationRedeployFlags
 				return result.Result{}, err
 			}
 			release, status = running.Release, running.Status
-			next = "Run choreo intg integration logs " + named + " --env " + env.ID + " to see what it does."
+			next = "Run choreo intg integration endpoint list " + named + " --env " + env.ID + " to see its URLs, or " +
+				"choreo intg integration logs " + named + " --env " + env.ID + " to see what it does."
 			if !seen {
 				next = "It read ACTIVE throughout, and no rollout was seen within " + restartGrace.String() +
 					"; run choreo intg integration deployment show " + named + " --env " + env.ID +
