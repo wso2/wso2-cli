@@ -101,6 +101,7 @@ func TestTheFlagsACommandNeedsAreMarkedRequired(t *testing.T) {
 		"integration redeploy":            {"env"},
 		"integration logs":                {"env"},
 		"integration deployment show":     {"env"},
+		"integration endpoint list":       {"env"},
 		"integration link create":         {"configurable", "endpoint"},
 		"integration link delete":         {"configurable"},
 		"integration configurable list":   {"env"},

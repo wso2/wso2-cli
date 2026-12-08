@@ -292,6 +292,20 @@ func commands() *cobratree.Tree {
 	deploymentCommand.AddCommand(deploymentListCommand, deploymentShowCommand)
 	integrationCommand.AddCommand(deploymentCommand)
 
+	endpointCommand := newCommand("endpoint", "See the URLs an integration's endpoints answer at in each environment.",
+		"choreo intg integration endpoint list <integration> --env <environment>")
+	endpointListCommand := newCommand("list <integration>",
+		"List an integration's endpoints in one environment, with their project, organization and public URLs.",
+		"choreo intg integration endpoint list <integration> --env <environment>")
+	cobratree.ResultFields(endpointListCommand, "integration", "environment", "count", "rows", NextField)
+	endpointListFlags := &integrationEnvironmentFlags{}
+	endpointListCommand.Flags().StringVar(&endpointListFlags.env, "env", "",
+		"The environment to read the endpoints in; choreo intg environment list shows the ids.")
+	endpointListFlags.projectFlag.bind(endpointListCommand, integrationProjectUsage)
+	markRequired(endpointListCommand, "env")
+	endpointCommand.AddCommand(endpointListCommand)
+	integrationCommand.AddCommand(endpointCommand)
+
 	linkCommand := newCommand("link", "Work with the links that fill an integration's configurables with its project's other endpoints.",
 		"choreo intg integration link list <integration>",
 		"choreo intg integration link create <integration> --configurable <key> --endpoint <integration>/<endpoint>")
@@ -377,6 +391,7 @@ func commands() *cobratree.Tree {
 		Handle(deploymentListCommand, deploymentList(deploymentListCommand, deploymentListFlags)).
 		Handle(deploymentShowCommand, deploymentShow(deploymentShowCommand, showDeploymentFlags)).
 		Handle(integrationLogsCommand, integrationLogs(integrationLogsCommand, integrationLogsFlagsValue)).
+		Handle(endpointListCommand, endpointList(endpointListCommand, endpointListFlags)).
 		Handle(linkListCommand, linkList(linkListCommand, linkListFlags)).
 		Handle(linkCreateCommand, linkCreate(linkCreateCommand, linkCreateFlagsValue)).
 		Handle(linkDeleteCommand, linkDelete(linkDeleteCommand, linkDeleteFlagsValue)).
