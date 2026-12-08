@@ -473,7 +473,7 @@ func TestDeploymentCommandsNeedAnEnvironment(t *testing.T) {
 	}
 
 	for _, command := range [][]string{{"integration", "stop"}, {"integration", "redeploy"},
-		{"integration", "deployment", "show"}} {
+		{"integration", "deployment", "show"}, {"integration", "endpoint", "list"}} {
 		stub := newPlatformStub(t, nil)
 
 		outcome := run(command, []string{"order-api"}, stub.endpoint(), &testkit.Access{Token: "t"})
