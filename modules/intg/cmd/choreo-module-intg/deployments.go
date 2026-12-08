@@ -665,8 +665,16 @@ func integrationPromote(command *cobra.Command, flags *integrationPromoteFlags) 
 // integration the argument names in the project in use.
 func resolvedEnvironment(ctx context.Context, command *cobra.Command, request module.Request,
 	flags *integrationEnvironmentFlags, verb string) (integration, platform.Client, environment, error) {
-	recovery := "Run choreo intg integration " + verb + " <integration> --env <environment>."
-	ref, err := exactlyOneArgument(command.Flags().Args(), "name the integration to "+verb, "choreo intg integration list", recovery)
+	return resolvedEnvironmentFor(ctx, command, request, flags, "name the integration to "+verb,
+		"Run choreo intg integration "+verb+" <integration> --env <environment>.")
+}
+
+// resolvedEnvironmentFor is resolvedEnvironment for a command whose words do
+// not read as "integration <verb>": message is the refusal for a missing
+// argument and recovery the command line to run.
+func resolvedEnvironmentFor(ctx context.Context, command *cobra.Command, request module.Request,
+	flags *integrationEnvironmentFlags, message, recovery string) (integration, platform.Client, environment, error) {
+	ref, err := exactlyOneArgument(command.Flags().Args(), message, "choreo intg integration list", recovery)
 	if err != nil {
 		return integration{}, platform.Client{}, environment{}, err
 	}

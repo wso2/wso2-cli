@@ -341,6 +341,34 @@ func commands() *cobratree.Tree {
 	linkCommand.AddCommand(linkListCommand, linkCreateCommand, linkDeleteCommand)
 	integrationCommand.AddCommand(linkCommand)
 
+	configurableCommand := newCommand("configurable",
+		"Work with the values an integration's configurables take in each environment.",
+		"choreo intg integration configurable list <integration> --env <environment>",
+		"choreo intg integration configurable update <integration> --env <environment> --configurable <key> --value <value>")
+	configurableListCommand := newCommand("list <integration>",
+		"List an integration's configurables and the values they take in one environment, secrets left out.",
+		"choreo intg integration configurable list <integration> --env <environment>")
+	cobratree.ResultFields(configurableListCommand, "integration", "environment", "count", "rows", NextField)
+	configurableListFlags := &integrationEnvironmentFlags{}
+	configurableListCommand.Flags().StringVar(&configurableListFlags.env, "env", "",
+		"The environment whose values to list; choreo intg environment list shows the ids.")
+	configurableListFlags.projectFlag.bind(configurableListCommand, integrationProjectUsage)
+	markRequired(configurableListCommand, "env")
+	cobratree.WithTimeout(configurableListCommand, linkDeadline)
+	configurableUpdateCommand := newCommand("update <integration>",
+		"Change the value one configurable of an integration takes in one environment, which restarts it there.",
+		"choreo intg integration configurable update <integration> --env <environment> --configurable <key> --value <value>",
+		"choreo intg integration configurable update <integration> --env <environment> --configurable <key> "+
+			"--secret-variable CHOREO_INTG_<NAME>")
+	cobratree.ResultFields(configurableUpdateCommand, "integration", "environment", "configurable", "secret", "status",
+		NextField)
+	configurableUpdateFlagsValue := &configurableUpdateFlags{}
+	configurableUpdateFlagsValue.bind(configurableUpdateCommand)
+	markRequired(configurableUpdateCommand, "env", "configurable")
+	cobratree.WithTimeout(configurableUpdateCommand, waitDeadline)
+	configurableCommand.AddCommand(configurableListCommand, configurableUpdateCommand)
+	integrationCommand.AddCommand(configurableCommand)
+
 	return cobratree.New(root).
 		Handle(statusCommand, status).
 		Handle(projectListCommand, projectList(projectListCommand)).
@@ -366,7 +394,9 @@ func commands() *cobratree.Tree {
 		Handle(endpointListCommand, endpointList(endpointListCommand, endpointListFlags)).
 		Handle(linkListCommand, linkList(linkListCommand, linkListFlags)).
 		Handle(linkCreateCommand, linkCreate(linkCreateCommand, linkCreateFlagsValue)).
-		Handle(linkDeleteCommand, linkDelete(linkDeleteCommand, linkDeleteFlagsValue))
+		Handle(linkDeleteCommand, linkDelete(linkDeleteCommand, linkDeleteFlagsValue)).
+		Handle(configurableListCommand, configurableList(configurableListCommand, configurableListFlags)).
+		Handle(configurableUpdateCommand, configurableUpdate(configurableUpdateCommand, configurableUpdateFlagsValue))
 }
 
 // projectFields and buildFields are the members of the results more than one
