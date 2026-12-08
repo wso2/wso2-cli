@@ -193,6 +193,28 @@ func TestIntegrationDeployWaitReportsAFailedRollout(t *testing.T) {
 	}
 }
 
+func TestIntegrationDeployWaitNamesWhyTheReleaseFailed(t *testing.T) {
+	fastPolling(t)
+	routes := rollout("development", "order-api-r4", "ERROR")
+	routes["POST /components/order-api/deployments"] = stubRoute{status: http.StatusOK, body: `{"message":"order-api-r4"}`}
+	routes["GET /components/order-api/environments/development/health-check"] = stubRoute{status: http.StatusOK,
+		body: renderingFailed}
+	stub := newPlatformStub(t, deploymentRoutes(routes))
+
+	outcome := run([]string{"integration", "deploy"}, []string{"order-api", "--env", "development", "--build", "b2", "--project", "orders",
+		"--wait"}, stub.endpoint(), &testkit.Access{Token: "t"})
+
+	assertProblem(t, outcome, "intg.deployment_failed", problem.CategoryProductService)
+	if !strings.HasSuffix(outcome.Problem.Message,
+		"is ERROR in development: RenderingFailed: component type validation failed: "+
+			"Service components must have at least one endpoint.") {
+		t.Errorf("message = %q, want it to end with the reason", outcome.Problem.Message)
+	}
+	if !strings.Contains(outcome.Problem.Recovery, "choreo intg integration build run order-api --wait") {
+		t.Errorf("recovery = %q, want it to name a new build, not the logs", outcome.Problem.Recovery)
+	}
+}
+
 func TestIntegrationPromoteWaitFollowsTheTargetEnvironment(t *testing.T) {
 	fastPolling(t)
 	routes := map[string]stubRoute{

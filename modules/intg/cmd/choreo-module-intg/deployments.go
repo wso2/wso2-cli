@@ -164,6 +164,27 @@ func currentDeployment(ctx context.Context, client platform.Client, integrationI
 	return found, nil
 }
 
+// releaseFailure reads why the release integrationID runs in environmentID is
+// ERROR: the reason and message of its Ready condition, which the API reports
+// on the environment's health check (a failed render, such as a component type
+// rule the workload breaks, writes no log lines). It is empty when the API
+// reports no failure, and when the read fails: the reason only adds to a status
+// already read, so it never hides it.
+func releaseFailure(ctx context.Context, client platform.Client, integrationID, environmentID string) string {
+	var check struct {
+		Reason  string `json:"syncStatus"`
+		Message string `json:"syncMessage"`
+	}
+	path := integrationPath(integrationID) + "/environments/" + url.PathEscape(environmentID) + "/health-check"
+	if err := client.Get(ctx, path, &check); err != nil || check.Reason == "" {
+		return ""
+	}
+	if check.Message == "" {
+		return check.Reason
+	}
+	return check.Reason + ": " + check.Message
+}
+
 // pipelineOf reads the project's deployment pipeline and where it starts: the
 // promotion source that is never itself a target, as the API picks it for a
 // first deploy. Both are empty for a project with no pipeline, and entry is
@@ -336,6 +357,13 @@ func deploymentShow(command *cobra.Command, flags *integrationEnvironmentFlags) 
 			return result.Result{}, err
 		}
 		next := "Run choreo intg integration deployment list " + named + " to see every environment."
+		reason := ""
+		if d.deployed() && d.Status == "ERROR" {
+			reason = releaseFailure(ctx, client, integrationID, env.ID)
+		}
+		if reason != "" {
+			next = fixAndRebuild(named)
+		}
 		if !d.deployed() {
 			next = "Nothing is deployed there. Run choreo intg integration deploy " + named + " --env " + env.ID +
 				" if the project's pipeline starts there, or choreo intg integration promote " + named +
@@ -345,6 +373,7 @@ func deploymentShow(command *cobra.Command, flags *integrationEnvironmentFlags) 
 			With("integration", "Integration", integrationID).
 			With("environment", "Environment", env.ID).
 			With("status", "Status", d.status()).
+			With("reason", "Reason", orDash(reason)).
 			With("release", "Release", orDash(d.Release)).
 			With("build", "Build", d.buildName()).
 			With("commit", "Commit", d.commit()).
