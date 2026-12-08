@@ -45,9 +45,11 @@ func TestTheWaitingCommandsDeclareALongerDeadline(t *testing.T) {
 		path := strings.Join(command.Path, " ")
 		want := 0
 		switch path {
-		case "integration build run", "integration deploy", "integration promote", "integration redeploy":
+		case "integration build run", "integration deploy", "integration promote", "integration redeploy",
+			"integration configurable update":
 			want = int(waitDeadline / time.Second)
-		case "integration link list", "integration link create", "integration link delete":
+		case "integration link list", "integration link create", "integration link delete",
+			"integration configurable list":
 			want = int(linkDeadline / time.Second)
 		}
 		if command.TimeoutSeconds != want {
