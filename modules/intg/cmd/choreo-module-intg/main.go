@@ -282,7 +282,7 @@ func commands() *cobratree.Tree {
 	deploymentListFlags.bind(deploymentListCommand, integrationProjectUsage)
 	deploymentShowCommand := newCommand("show <integration>", "Show what an integration runs in one environment.",
 		"choreo intg integration deployment show <integration> --env <environment>")
-	cobratree.ResultFields(deploymentShowCommand, "integration", "environment", "status", "release", "build",
+	cobratree.ResultFields(deploymentShowCommand, "integration", "environment", "status", "reason", "release", "build",
 		"commit", "deployed", "schedule", ConsoleField, NextField)
 	showDeploymentFlags := &integrationEnvironmentFlags{}
 	deploymentShowCommand.Flags().StringVar(&showDeploymentFlags.env, "env", "",

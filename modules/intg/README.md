@@ -127,7 +127,7 @@ before anything is called.
 | `choreo intg integration build logs <integration> <build> [--tail <n>] [--project <project>]` | Shows a build's log, or its last `n` lines, read the way the console reads it: a log query for the build's workflow run, sent directly to Choreo Cloud's observability proxy, which the context records as the product's gateway. The search is bounded to the build's own run. At most 1000 lines; a build with no output yet says so. A context with no gateway is refused with `intg.observability_not_recorded`. |
 | `choreo intg environment list` | Lists the organization's environments: ID, display name, whether it is production, and data plane. Every command that takes an environment accepts its ID or its display name, and refuses an unknown one naming the IDs. |
 | `choreo intg integration deployment list <integration> [--project <project>]` | Lists what an integration runs in every environment: status, release, build, commit and when it was deployed, or `not deployed`. |
-| `choreo intg integration deployment show <integration> --env <environment> [--project <project>]` | Shows what an integration runs in one environment, with its schedule when it is an automation. |
+| `choreo intg integration deployment show <integration> --env <environment> [--project <project>]` | Shows what an integration runs in one environment, with its schedule when it is an automation. A release in `ERROR` has a `reason`: the platform's reason and message for the failure (for example `RenderingFailed: component type validation failed: ...`), read from the environment's health check; `-` otherwise, or when the platform gives none. |
 | `choreo intg integration deploy <integration> [--env <environment>] [--build <build>] [--project <project>]` | Deploys a succeeded build's image to the environment where the project's deployment pipeline starts, which `--env` defaults to; `--env` is required only when the project has no pipeline, or one with no promotion paths. Other environments are refused with `intg.not_pipeline_entry`, naming the deploy and the promotion to run instead. A build that did not succeed or has no image is refused with `intg.build_not_deployable`, because the API would silently deploy the current image instead. `--build` may be left out only until a build succeeds, and then the current image is deployed; after that the platform refuses a deploy that names no build, so as not to release a build nobody chose, and the module refuses it first with `intg.build_required`, naming the newest succeeded build. The deploy names the project the integration was resolved in. |
 | `choreo intg integration promote <integration> --from <environment> --to <environment> [--project <project>]` | Promotes the release running in one environment to another along the project's pipeline, looking up the release and the pipeline itself. Nothing deployed in `--from` is `intg.not_deployed`; a hop the pipeline refuses is `intg.promotion_refused`. |
 | `choreo intg integration stop <integration> --env <environment> [--project <project>]` | Stops the integration in one environment, keeping its deployment. |
@@ -167,6 +167,10 @@ first.
   integration's logs: the platform retries a rollout whose first apply failed,
   so a release can read `ERROR` and then go on to `ACTIVE`.
   Without `--wait`, their result's `status` is `requested`.
+- A release that ends `ERROR` with a reason from the platform, such as a
+  `RenderingFailed` workload that breaks a component type rule, has that reason
+  at the end of the `intg.deployment_failed` message, and the recovery names a
+  new build instead of the logs: such a failure writes no log lines.
 - `integration redeploy --wait` follows the environment until its release is
   `ACTIVE` again. A stopped release reads `SUSPENDED` until it starts, so only
   `ERROR` ends the wait early, as `intg.deployment_failed`. A running release
