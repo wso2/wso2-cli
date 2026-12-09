@@ -46,15 +46,18 @@ var commandScopes = []struct {
 	{[]string{"project", "create"}, []string{"shop"}, []string{"ap:project:create"}},
 	{[]string{"project", "delete"}, []string{"shop", "--yes"}, []string{"ap:project:delete"}},
 	{[]string{"api", "list"}, nil, []string{"ap:project:read", "ap:rest_api:read"}},
-	{[]string{"api", "deploy"}, []string{"hello-api-v1", "--gateway-id", "g"}, nil},
-	{[]string{"api", "undeploy"}, []string{"hello-api-v1"}, []string{"ap:rest_api:deployment:read"}},
+	{[]string{"api", "deploy"}, []string{"hello-api-v1", "--gateway-id", "g"},
+		[]string{"ap:deployment:read", "ap:rest_api:deployment:create", "ap:rest_api:read"}},
+	{[]string{"api", "undeploy"}, []string{"hello-api-v1"},
+		[]string{"ap:rest_api:deployment:read", "ap:rest_api:deployment:undeploy"}},
 	{[]string{"api", "delete"}, []string{"hello-api-v1", "--yes"},
-		[]string{"ap:rest_api:delete", "ap:rest_api:deployment:read"}},
+		[]string{"ap:rest_api:delete", "ap:rest_api:deployment:read", "ap:rest_api:deployment:undeploy"}},
 	{[]string{"api", "invoke"}, []string{"hello-api-v1"},
 		[]string{"ap:gateway:read", "ap:rest_api:deployment:read", "ap:rest_api:read"}},
 	{[]string{"api", "get-token"}, []string{"hello-api-v1"}, []string{"ap:rest_api:read"}},
 	{[]string{"gateway", "register"}, []string{"g", "--display-name", "G", "--endpoint", "https://g.example"}, nil},
 	{[]string{"gateway", "token", "create"}, []string{"g"}, nil},
+	{[]string{"gateway", "list"}, nil, []string{"ap:gateway:read"}},
 }
 
 func TestEachCommandAsksForTheRecordedPermissionsAndNamesItsOwnWhenRefused(t *testing.T) {

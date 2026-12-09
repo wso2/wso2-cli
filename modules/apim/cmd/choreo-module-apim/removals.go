@@ -70,6 +70,9 @@ func (f removalFlags) confirmed(ctx context.Context, request module.Request, wha
 // to as a query parameter, so the deployments are read first rather than asking
 // a user for an id no other command of this module ever showed them.
 func undeployActive(ctx context.Context, client platform.Client, endpoint, apiID, gatewayID string) ([]deployment, error) {
+	if undeployed, found, err := undeployThroughPipeline(ctx, client, endpoint, apiID, gatewayID); found || err != nil {
+		return undeployed, err
+	}
 	base := controlPlanePath + "/rest-apis/" + url.PathEscape(apiID) + "/deployments"
 	var listing page[deployment]
 	if err := client.Get(ctx, base, &listing); err != nil {
@@ -112,7 +115,7 @@ func apisUndeploy(command *cobra.Command, flags *apisUndeployFlags) module.Handl
 		if err != nil {
 			return result.Result{}, err
 		}
-		client, err := controlPlane(ctx, request, scopeAPIDeploymentRead)
+		client, err := controlPlane(ctx, request, scopeAPIDeploymentRead, scopeAPIDeploymentUndeploy)
 		if err != nil {
 			return result.Result{}, err
 		}
@@ -151,7 +154,7 @@ func apisDelete(command *cobra.Command, flags *removalFlags) module.Handler {
 		if err := flags.confirmed(ctx, request, "the API "+apiID+" and every deployment of it"); err != nil {
 			return result.Result{}, err
 		}
-		client, err := controlPlane(ctx, request, scopeAPIDeploymentRead, scopeAPIDelete)
+		client, err := controlPlane(ctx, request, scopeAPIDeploymentRead, scopeAPIDeploymentUndeploy, scopeAPIDelete)
 		if err != nil {
 			return result.Result{}, err
 		}
@@ -216,4 +219,50 @@ func removalCallFailed(err error, attempted, endpoint, what string) error {
 		}
 	}
 	return callFailed(err, attempted, endpoint)
+}
+
+// undeployThroughPipeline undeploys the API's active deployments through its
+// project's pipeline, on gatewayID alone when one is named. found is false
+// when the API names no project or the deployment serves no pipeline route,
+// and the caller then uses platform-api's own route.
+func undeployThroughPipeline(ctx context.Context, client platform.Client, endpoint, apiID, gatewayID string) (
+	[]deployment, bool, error) {
+	var api deployedAPI
+	if err := client.Get(ctx, controlPlanePath+"/rest-apis/"+url.PathEscape(apiID), &api); err != nil {
+		var refusal platform.Failure
+		if errors.As(err, &refusal) && refusal.Status == 404 {
+			return nil, false, nil
+		}
+		return nil, false, removalCallFailed(err, "read the API", endpoint, "API "+apiID)
+	}
+	if api.ProjectID == "" {
+		return nil, false, nil
+	}
+	if api.ID == "" {
+		api.ID = apiID
+	}
+	stages, found, err := readPipeline(ctx, client, api.ProjectID, api.ID)
+	if err != nil {
+		return nil, true, removalCallFailed(err, "read the API's deployments", endpoint, "API "+apiID)
+	}
+	if !found {
+		return nil, false, nil
+	}
+	var undeployed []deployment
+	for _, stage := range stages {
+		for _, gateway := range stage.Gateways {
+			if !serving(gateway.Status) || (gatewayID != "" && gateway.GatewayID != gatewayID) {
+				continue
+			}
+			query := url.Values{"environment": {stage.Environment}, "gatewayId": {gateway.GatewayID}}
+			path := pipelinePath(api.ProjectID, api.ID) + "/deployments/" + url.PathEscape(gateway.DeploymentID) +
+				"/undeploy?" + query.Encode() + "&" + pipelineKind
+			if err := client.Post(ctx, path, nil, nil); err != nil {
+				return undeployed, true, removalCallFailed(err, "undeploy the API", endpoint, "API "+apiID)
+			}
+			undeployed = append(undeployed, deployment{DeploymentID: gateway.DeploymentID,
+				GatewayID: gateway.GatewayID, Status: gateway.Status})
+		}
+	}
+	return undeployed, true, nil
 }

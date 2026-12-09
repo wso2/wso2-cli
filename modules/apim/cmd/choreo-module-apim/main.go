@@ -31,6 +31,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -195,9 +196,10 @@ func commands() *cobratree.Tree {
 	apisCommand.AddCommand(apisCreateCommand)
 
 	apisDeployCommand := &cobra.Command{
-		Use:     "deploy <api-id> --gateway-id <gateway-id>",
-		Short:   "Deploy an API to a registered gateway; choreo apim api list shows the ids.",
-		Example: "  choreo apim api deploy <api-id> --gateway-id <gateway-id>",
+		Use:   "deploy <api-id> [--env <environment>] [--gateway-id <gateway-id>]",
+		Short: "Deploy an API to a gateway; choreo apim api list shows the ids.",
+		Example: "  choreo apim api deploy <api-id>\n" +
+			"  choreo apim api deploy <api-id> --env development --gateway-id <gateway-id> --wait",
 	}
 	deployFlags := &apisDeployFlags{}
 	// Named --gateway-id, not --gateway: "choreo context product add apim
@@ -205,8 +207,18 @@ func commands() *cobratree.Tree {
 	// URL, and ADR 0015 keeps one word to one meaning across the surface.
 	// This flag names a gateway's handle instead.
 	apisDeployCommand.Flags().StringVar(&deployFlags.gatewayID, "gateway-id", "",
-		"The handle of the gateway to deploy the API to, as choreo apim gateway register named it.")
-	markRequired(apisDeployCommand, "gateway-id")
+		"The handle of the gateway to deploy the API to; choreo apim gateway list shows them. "+
+			"Defaults to the environment's default gateway on a deployment with project pipelines.")
+	apisDeployCommand.Flags().StringVar(&deployFlags.environment, "env", "",
+		"The environment of the project's pipeline to deploy to. Defaults to its first.")
+	apisDeployCommand.Flags().StringVar(&deployFlags.buildID, "build-id", "",
+		"The build to deploy. Without one the deployment prepares a build of the API as it stands.")
+	apisDeployCommand.Flags().StringVar(&deployFlags.endpoint, "endpoint-url", "",
+		"The backend URL the gateway calls. Defaults to the API's own upstream.")
+	apisDeployCommand.Flags().BoolVar(&deployFlags.wait, "wait", false,
+		"Wait until every gateway deployed to reports the API deployed.")
+	apisDeployCommand.Flags().DurationVar(&deployFlags.waitTimeout, "wait-timeout", 3*time.Minute,
+		"How long --wait waits.")
 	apisCommand.AddCommand(apisDeployCommand)
 
 	apisUndeployCommand := &cobra.Command{

@@ -39,6 +39,10 @@ const (
 	scopeAPIDelete         = "ap:rest_api:delete"
 	scopeAPIDeploymentRead = "ap:rest_api:deployment:read"
 	scopeGatewayRead       = "ap:gateway:read"
+	// The project pipeline's deployments (WSO2 Cloud only).
+	scopeDeploymentRead        = "ap:deployment:read"
+	scopeAPIDeploymentCreate   = "ap:rest_api:deployment:create"
+	scopeAPIDeploymentUndeploy = "ap:rest_api:deployment:undeploy"
 )
 
 // declaredScopes is every permission a command asks for, as module.json
@@ -46,6 +50,7 @@ const (
 var declaredScopes = []string{
 	scopeProjectRead, scopeProjectCreate, scopeProjectDelete,
 	scopeAPIRead, scopeAPICreate, scopeAPIDelete, scopeAPIDeploymentRead, scopeGatewayRead,
+	scopeDeploymentRead, scopeAPIDeploymentCreate, scopeAPIDeploymentUndeploy,
 }
 
 // controlPlane asks the shell for access to the product's own record and

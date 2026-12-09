@@ -80,7 +80,10 @@ func TestRemovalsAskBeforeDeletingAndHonourEveryAnswer(t *testing.T) {
 			command:  []string{"api", "delete"},
 			question: "Delete the API hello and every deployment of it? This cannot be undone.",
 			deletes:  "DELETE /api/v0.9/rest-apis/hello",
-			answers:  map[string]string{"GET /api/v0.9/rest-apis/hello/deployments": `{"count":0,"list":[]}`},
+			answers: map[string]string{
+				"GET /api/v0.9/rest-apis/hello":             `{"id":"hello"}`,
+				"GET /api/v0.9/rest-apis/hello/deployments": `{"count":0,"list":[]}`,
+			},
 		},
 		{
 			command:  []string{"project", "delete"},
@@ -144,6 +147,7 @@ func TestRemovalsAskBeforeDeletingAndHonourEveryAnswer(t *testing.T) {
 
 func TestApisUndeployUndeploysOnlyActiveDeploymentsOfTheGateway(t *testing.T) {
 	server, calls := recordingServer(t, map[string]string{
+		"GET /api/v0.9/rest-apis/hello-api-v1": `{"id":"hello-api-v1"}`,
 		"GET /api/v0.9/rest-apis/hello-api-v1/deployments": `{"count":4,"list":[
 			{"deploymentId":"d1","gatewayId":"c1-gateway","status":"DEPLOYED"},
 			{"deploymentId":"d2","gatewayId":"c1-gateway","status":"UNDEPLOYED"},
@@ -156,6 +160,7 @@ func TestApisUndeployUndeploysOnlyActiveDeploymentsOfTheGateway(t *testing.T) {
 		t.Fatalf("api undeploy failed: err=%v problem=%v", outcome.Err, outcome.Problem)
 	}
 	want := []string{
+		"GET /api/v0.9/rest-apis/hello-api-v1",
 		"GET /api/v0.9/rest-apis/hello-api-v1/deployments",
 		"POST /api/v0.9/rest-apis/hello-api-v1/deployments/d1/undeploy?gatewayId=c1-gateway",
 	}
@@ -169,6 +174,7 @@ func TestApisUndeployUndeploysOnlyActiveDeploymentsOfTheGateway(t *testing.T) {
 
 func TestApisDeleteUndeploysEverywhereThenDeletes(t *testing.T) {
 	server, calls := recordingServer(t, map[string]string{
+		"GET /api/v0.9/rest-apis/hello-api-v1": `{"id":"hello-api-v1"}`,
 		"GET /api/v0.9/rest-apis/hello-api-v1/deployments": `{"count":1,"list":[
 			{"deploymentId":"d1","gatewayId":"c1-gateway","status":"DEPLOYED"}]}`,
 		"POST /api/v0.9/rest-apis/hello-api-v1/deployments/d1/undeploy?gatewayId=c1-gateway": `{"deploymentId":"d1","status":"UNDEPLOYED"}`,
@@ -177,8 +183,8 @@ func TestApisDeleteUndeploysEverywhereThenDeletes(t *testing.T) {
 	if outcome.Err != nil || outcome.Problem != nil {
 		t.Fatalf("api delete failed: err=%v problem=%v", outcome.Err, outcome.Problem)
 	}
-	if last := (*calls)[len(*calls)-1]; last != "DELETE /api/v0.9/rest-apis/hello-api-v1" || len(*calls) != 3 {
-		t.Fatalf("calls were %v, want the listing, one undeploy, then the delete", *calls)
+	if last := (*calls)[len(*calls)-1]; last != "DELETE /api/v0.9/rest-apis/hello-api-v1" || len(*calls) != 4 {
+		t.Fatalf("calls were %v, want the API, the listing, one undeploy, then the delete", *calls)
 	}
 }
 

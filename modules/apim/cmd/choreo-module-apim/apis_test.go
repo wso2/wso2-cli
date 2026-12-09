@@ -225,7 +225,7 @@ spec:
 	}
 }
 
-func TestApisDeployPostsOnlyTheDeploymentWithTheExactDeployRequestBody(t *testing.T) {
+func TestApisDeployWithoutAProjectPipelinePostsOnlyTheDeploymentWithTheExactDeployRequestBody(t *testing.T) {
 	// platform-api's DeployAPI associates the API with the target gateway
 	// itself when it is not already associated, and POST
 	// /rest-apis/{id}/gateways (AddGatewaysToAPI) takes an array, not a
@@ -236,6 +236,10 @@ func TestApisDeployPostsOnlyTheDeploymentWithTheExactDeployRequestBody(t *testin
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls = append(calls, r.Method+" "+r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet && r.URL.Path == "/api/v0.9/rest-apis/hello-api" {
+			_, _ = w.Write([]byte(`{"id":"hello-api","projectId":"shop"}`))
+			return
+		}
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v0.9/rest-apis/hello-api/deployments" {
 			body, _ := io.ReadAll(r.Body)
 			capturedBody = string(body)
@@ -257,7 +261,11 @@ func TestApisDeployPostsOnlyTheDeploymentWithTheExactDeployRequestBody(t *testin
 	if outcome.Err != nil || outcome.Problem != nil {
 		t.Fatalf("api deploy failed: err=%v problem=%v", outcome.Err, outcome.Problem)
 	}
-	want := []string{"POST /api/v0.9/rest-apis/hello-api/deployments"}
+	want := []string{
+		"GET /api/v0.9/rest-apis/hello-api",
+		"GET /api/v0.9/projects/shop/apis/hello-api/deployments",
+		"POST /api/v0.9/rest-apis/hello-api/deployments",
+	}
 	if strings.Join(calls, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("the module called:\n%s\nwant:\n%s", strings.Join(calls, "\n"), strings.Join(want, "\n"))
 	}

@@ -23,10 +23,12 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
 
+	"github.com/wso2/wso2-cli/modules/apim/internal/platform"
 	"github.com/wso2/wso2-cli/sdk/module"
 	"github.com/wso2/wso2-cli/sdk/result"
 )
@@ -462,7 +464,12 @@ func validateOperations(path string, raw any) ([]map[string]any, []string, error
 
 // apisDeployFlags are what "choreo apim api deploy" was asked for.
 type apisDeployFlags struct {
-	gatewayID string
+	gatewayID   string
+	environment string
+	buildID     string
+	endpoint    string
+	wait        bool
+	waitTimeout time.Duration
 }
 
 // deployment is platform-api's DeploymentResponse.
@@ -485,38 +492,63 @@ func apisDeploy(command *cobra.Command, flags *apisDeployFlags) module.Handler {
 	return func(ctx context.Context, request module.Request) (result.Result, error) {
 		apiID, err := exactlyOneArgument(command.Flags().Args(),
 			"choreo apim api deploy needs the id of the API to deploy",
-			"Run choreo apim api deploy <api-id> --gateway-id <gateway-id>. choreo apim api list "+
-				"--project <id> shows the ids.")
-		if err != nil {
-			return result.Result{}, err
-		}
-		if flags.gatewayID == "" {
-			return result.Result{}, usageProblem(
-				"choreo apim api deploy needs the gateway to deploy to",
-				"Run choreo apim api deploy "+apiID+" --gateway-id <gateway-id>.")
-		}
-
-		client, err := controlPlane(ctx, request)
+			"Run choreo apim api deploy <api-id> [--env <environment>] [--gateway-id <gateway-id>]. "+
+				"choreo apim api list --project <id> shows the ids.")
 		if err != nil {
 			return result.Result{}, err
 		}
 
-		body := map[string]any{
-			"name":      apiID + "-" + flags.gatewayID,
-			"base":      "current",
-			"gatewayId": flags.gatewayID,
+		client, err := controlPlane(ctx, request, scopeAPIRead, scopeDeploymentRead, scopeAPIDeploymentCreate)
+		if err != nil {
+			return result.Result{}, err
 		}
-		var created deployment
-		path := controlPlanePath + "/rest-apis/" + url.PathEscape(apiID) + "/deployments"
-		if err := client.Post(ctx, path, body, &created); err != nil {
-			return result.Result{}, callFailed(err, "deploy the API", request.Context.Endpoint)
+
+		var api deployedAPI
+		if err := client.Get(ctx, controlPlanePath+"/rest-apis/"+url.PathEscape(apiID), &api); err != nil {
+			return result.Result{}, callFailed(err, "read the API "+apiID, request.Context.Endpoint)
 		}
-		return result.New(DeploymentSchema).
-			With("deploymentId", "Deployment ID", created.DeploymentID).
-			With("apiId", "API", apiID).
-			With("gatewayId", "Gateway", flags.gatewayID).
-			With("status", "Status", created.Status).
-			With(NextField, "Next",
-				"Run choreo apim gateway api list to see it once the gateway has deployed it."), nil
+		if api.ID == "" {
+			api.ID = apiID
+		}
+		if api.ProjectID != "" {
+			stages, found, err := readPipeline(ctx, client, api.ProjectID, api.ID)
+			if err != nil {
+				return result.Result{}, callFailed(err, "read the deployments of the API "+apiID,
+					request.Context.Endpoint)
+			}
+			if found {
+				return deployThroughPipeline(ctx, client, request, api, stages, *flags)
+			}
+		}
+		announceLegacyDeploy()
+		return deployToGateway(ctx, client, request, apiID, *flags)
 	}
+}
+
+// deployToGateway posts the deployment alone through platform-api's own
+// route, which associates the API with the gateway itself.
+func deployToGateway(ctx context.Context, client platform.Client, request module.Request, apiID string,
+	flags apisDeployFlags) (result.Result, error) {
+	if flags.gatewayID == "" {
+		return result.Result{}, usageProblem(
+			"choreo apim api deploy needs the gateway to deploy to",
+			"Run choreo apim api deploy "+apiID+" --gateway-id <gateway-id>.")
+	}
+	body := map[string]any{
+		"name":      apiID + "-" + flags.gatewayID,
+		"base":      "current",
+		"gatewayId": flags.gatewayID,
+	}
+	var created deployment
+	path := controlPlanePath + "/rest-apis/" + url.PathEscape(apiID) + "/deployments"
+	if err := client.Post(ctx, path, body, &created); err != nil {
+		return result.Result{}, callFailed(err, "deploy the API", request.Context.Endpoint)
+	}
+	return result.New(DeploymentSchema).
+		With("deploymentId", "Deployment ID", created.DeploymentID).
+		With("apiId", "API", apiID).
+		With("gatewayId", "Gateway", flags.gatewayID).
+		With("status", "Status", created.Status).
+		With(NextField, "Next",
+			"Run choreo apim gateway api list to see it once the gateway has deployed it."), nil
 }
