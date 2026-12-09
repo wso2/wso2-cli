@@ -19,6 +19,7 @@ package main
 import (
 	"context"
 	"net/url"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -39,6 +40,7 @@ type appDeleteFlags struct {
 // or id.
 func appsDelete(command *cobra.Command, flags *appDeleteFlags) module.Handler {
 	return func(ctx context.Context, request module.Request) (result.Result, error) {
+		started := time.Now()
 		const usage = "Run choreo iam app delete <app> [--project <handle>] [--yes]. " +
 			"choreo iam app list shows the applications."
 		positional := command.Flags().Args()
@@ -70,7 +72,7 @@ func appsDelete(command *cobra.Command, flags *appDeleteFlags) module.Handler {
 		if project == "" {
 			project = request.Context.Project
 		}
-		probe := newDraftProbe(ctx, client, project, request.Context.Endpoint)
+		probe := newDraftProbe(ctx, client, project, request.Context.Endpoint, started)
 		before, err := probe.state(ctx, app.ID)
 		if err != nil {
 			probe = nil
@@ -78,7 +80,7 @@ func appsDelete(command *cobra.Command, flags *appDeleteFlags) module.Handler {
 		if err := client.Delete(ctx, "/applications/"+url.PathEscape(app.ID)); err != nil {
 			return result.Result{}, callFailed(err, "delete the application", request.Context.Endpoint)
 		}
-		probe.await(ctx, app.ID, "the deletion of "+app.Name, removedFrom(before))
+		probe.await(ctx, app.ID, "the deletion of "+app.Name, removedFrom(before.Change))
 		next := "Deploy the deletion with choreo iam environment deploy before deleting its project: " +
 			"an application still deployed when its project goes cannot be removed from the environment."
 		if project != "" {

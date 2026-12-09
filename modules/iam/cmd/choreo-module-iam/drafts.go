@@ -39,22 +39,34 @@ var (
 // outlast that.
 const draftDeadline = 3 * time.Minute
 
-// draftWaitLimit keeps the reads well inside draftDeadline however slow each
-// dry run is.
-var draftWaitLimit = 90 * time.Second
+// draftMargin is kept back from draftDeadline to return the result in, so a
+// wait never costs the answer it follows, a one-time secret included.
+var draftMargin = 20 * time.Second
 
 // draftProbe reads what the latest configuration version would change for one
-// resource, through a dry run of the project's first environment.
+// resource, through a dry run of the project's first environment, until
+// deadline: the command's own declared deadline, counted from when it started,
+// less draftMargin.
 type draftProbe struct {
-	client  thunder.Client
-	project string
-	path    string
+	client   thunder.Client
+	project  string
+	path     string
+	deadline time.Time
+}
+
+func draftWaitDeadline(ctx context.Context, started time.Time) time.Time {
+	deadline := started.Add(draftDeadline - draftMargin)
+	if shell, ok := ctx.Deadline(); ok && shell.Add(-draftMargin).Before(deadline) {
+		deadline = shell.Add(-draftMargin)
+	}
+	return deadline
 }
 
 // newDraftProbe is nil when there is no project to dry-run, as on a
 // deployment without environments, or when the project's environments cannot
 // be read, which it says; the write it guards then goes unwatched.
-func newDraftProbe(ctx context.Context, client thunder.Client, project, endpoint string) *draftProbe {
+func newDraftProbe(ctx context.Context, client thunder.Client, project, endpoint string,
+	started time.Time) *draftProbe {
 	if project == "" {
 		return nil
 	}
@@ -65,7 +77,8 @@ func newDraftProbe(ctx context.Context, client thunder.Client, project, endpoint
 		return nil
 	}
 	return &draftProbe{client: client, project: project,
-		path: "/environments/" + url.PathEscape(environments[0].ID) + "/apply"}
+		path:     "/environments/" + url.PathEscape(environments[0].ID) + "/apply",
+		deadline: draftWaitDeadline(ctx, started)}
 }
 
 func (p *draftProbe) dryRun(ctx context.Context) (applyResult, error) {
@@ -74,20 +87,21 @@ func (p *draftProbe) dryRun(ctx context.Context) (applyResult, error) {
 	return answer, err
 }
 
-func (p *draftProbe) state(ctx context.Context, id string) (string, error) {
+// state is the draft's change for the resource, a zero change when it lists none.
+func (p *draftProbe) state(ctx context.Context, id string) (change, error) {
 	if p == nil {
-		return "", nil
+		return change{}, nil
 	}
 	answer, err := p.dryRun(ctx)
 	if err != nil {
-		return "", err
+		return change{}, err
 	}
 	for _, c := range answer.Diff.Changes {
 		if c.ID == id {
-			return c.Change, nil
+			return c, nil
 		}
 	}
-	return "", nil
+	return change{}, nil
 }
 
 func shown(change string) bool { return change != "" }
@@ -100,30 +114,37 @@ func removedFrom(before string) func(string) bool {
 	}
 }
 
-// await waits until the draft's change for the resource satisfies done,
-// saying on standard error that it waits and when it gives up. The write it
-// follows has already succeeded, so giving up is not a failure.
-func (p *draftProbe) await(ctx context.Context, id, what string, done func(string) bool) {
+// await waits until the draft's change for the resource satisfies done, and
+// answers the last change it saw for it, saying on standard error that it
+// waits and when it gives up. The write it follows has already succeeded, so
+// giving up is not a failure.
+func (p *draftProbe) await(ctx context.Context, id, what string, done func(string) bool) change {
 	if p == nil {
-		return
+		return change{}
 	}
-	start := time.Now()
+	bounded, cancel := context.WithDeadline(ctx, p.deadline)
+	defer cancel()
+	var seen change
 	for read := 1; ; read++ {
-		now, err := p.state(ctx, id)
-		if err == nil && done(now) {
-			return
+		now, err := p.state(bounded, id)
+		if err == nil {
+			if now.ID != "" {
+				seen = now
+			}
+			if done(now.Change) {
+				return seen
+			}
 		}
-		if read == draftPolls || time.Since(start) > draftWaitLimit {
+		if read == draftPolls || bounded.Err() != nil {
 			fmt.Fprintln(os.Stderr, "The IAM draft does not show "+what+" yet; check with choreo iam "+
-				"environment deploy --dry-run --project "+p.project+" before deploying.")
-			return
+				"environment deploy --dry-run --project "+shellWord(p.project)+" before deploying.")
+			return seen
 		}
 		if read == 1 {
 			fmt.Fprintln(os.Stderr, "Waiting for the IAM draft to show "+what+"...")
 		}
 		select {
-		case <-ctx.Done():
-			return
+		case <-bounded.Done():
 		case <-time.After(draftPollInterval):
 		}
 	}

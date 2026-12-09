@@ -20,6 +20,7 @@ import (
 	"context"
 	"net/url"
 	"strconv"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -56,6 +57,7 @@ type resourceServerResources struct {
 // the deployment will not delete a resource server over, so they go first.
 func resourceServersDelete(command *cobra.Command, flags *resourceServerDeleteFlags) module.Handler {
 	return func(ctx context.Context, request module.Request) (result.Result, error) {
+		started := time.Now()
 		const usage = "Run choreo iam resource-server delete <id-or-identifier>. " +
 			"choreo iam resource-server list shows both."
 		positional := command.Flags().Args()
@@ -98,7 +100,7 @@ func resourceServersDelete(command *cobra.Command, flags *resourceServerDeleteFl
 		if project == "" {
 			project = request.Context.Project
 		}
-		probe := newDraftProbe(ctx, client, project, request.Context.Endpoint)
+		probe := newDraftProbe(ctx, client, project, request.Context.Endpoint, started)
 		before, err := probe.state(ctx, found.ID)
 		if err != nil {
 			probe = nil
@@ -116,12 +118,15 @@ func resourceServersDelete(command *cobra.Command, flags *resourceServerDeleteFl
 		if err := client.Delete(ctx, base); err != nil {
 			return result.Result{}, callFailed(err, "delete the resource server", request.Context.Endpoint)
 		}
-		probe.await(ctx, found.ID, "the deletion of "+found.Identifier, removedFrom(before))
+		selector := found.Name
+		if shown := probe.await(ctx, found.ID, "the deletion of "+found.Identifier, removedFrom(before.Change)); shown.Name != "" {
+			selector = shown.Name
+		}
 		deploy := "choreo iam environment deploy"
 		if project != "" {
 			deploy += " --project " + shellWord(project)
 		}
-		deploy += " --shared " + shellWord(found.Name)
+		deploy += " --shared " + shellWord(selector)
 		return result.New(ResourceServerRemovalSchema).
 			With("id", "Deleted", found.ID).
 			With("name", "Name", found.Name).

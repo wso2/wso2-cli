@@ -23,6 +23,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wso2/wso2-cli/sdk/module"
 	"github.com/wso2/wso2-cli/sdk/problem"
@@ -188,9 +189,21 @@ func TestResourceServerDeleteWaitsForTheDraftOfTheNamedProject(t *testing.T) {
 		draft.dryRuns != 3 {
 		t.Fatalf("problem %+v after %v", outcome.Problem, draft.calls)
 	}
-	if out := renderFields(outcome); !strings.Contains(out, "until the deletion is deployed: run choreo iam "+
-		"environment deploy --project shop --shared 'Hello API'") {
-		t.Fatalf("the result was\n%s", out)
+	next := fieldValue(outcome, NextField)
+	const prefix = "until the deletion is deployed: run choreo iam environment deploy "
+	start := strings.Index(next, prefix)
+	end := strings.Index(next, ". Elsewhere")
+	if start < 0 || end < start {
+		t.Fatalf("the next step names no deploy: %s", next)
+	}
+	suggested := strings.Fields(next[start+len(prefix) : end])
+	if strings.Join(suggested, " ") != "--project shop --shared hello-api" {
+		t.Fatalf("the suggested deploy is %v", suggested)
+	}
+	deployed := runApps(draft.URL, "", []string{"environment", "deploy"}, suggested...)
+	if deployed.Err != nil || deployed.Problem != nil ||
+		!strings.Contains(renderFields(deployed), "resource_server hello-api (deleted)") {
+		t.Fatalf("the suggested deploy failed: problem %+v\n%s", deployed.Problem, renderFields(deployed))
 	}
 }
 
@@ -333,5 +346,30 @@ func TestShellWordQuotesForAPOSIXShell(t *testing.T) {
 		if got := shellWord(word); got != want {
 			t.Errorf("shellWord(%q) = %s, want %s", word, got, want)
 		}
+	}
+}
+
+func fieldValue(outcome testkit.Outcome, name string) string {
+	if outcome.Result == nil {
+		return ""
+	}
+	for _, field := range outcome.Result.Fields {
+		if field.Name == name {
+			return field.Value
+		}
+	}
+	return ""
+}
+
+func TestAppCreateStopsWaitingAtItsDeadlineAndStillReturnsTheSecret(t *testing.T) {
+	draftMargin = draftDeadline + time.Second
+	t.Cleanup(func() { draftMargin = 20 * time.Second })
+	draft := newLaggingDraft(t, 100, "", appChange("added"))
+	outcome := runApps(draft.URL, "shop", []string{"app", "create"}, "hello-client")
+	if outcome.Err != nil || outcome.Problem != nil || !strings.Contains(renderFields(outcome), "clientSecret=s3cret") {
+		t.Fatalf("err=%v problem=%+v\n%s", outcome.Err, outcome.Problem, renderFields(outcome))
+	}
+	if draft.dryRuns > 1 {
+		t.Fatalf("the draft was read %d times past the deadline", draft.dryRuns)
 	}
 }

@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -61,6 +62,7 @@ const appSecretNote = "The client secret is shown this once and stored nowhere b
 // that authenticates as itself with the client-credentials grant.
 func appsCreate(command *cobra.Command, flags *appCreateFlags) module.Handler {
 	return func(ctx context.Context, request module.Request) (result.Result, error) {
+		started := time.Now()
 		positional := command.Flags().Args()
 		if len(positional) != 1 {
 			return result.Result{}, appUsageProblem("choreo iam app create takes one name, and was given " +
@@ -141,7 +143,7 @@ func appsCreate(command *cobra.Command, flags *appCreateFlags) module.Handler {
 			report = report.With("clientSecret", "Client secret", secret)
 		}
 		// After the secret is written, so a wait the shell cuts short loses no secret.
-		newDraftProbe(ctx, client, project, request.Context.Endpoint).
+		newDraftProbe(ctx, client, project, request.Context.Endpoint, started).
 			await(ctx, created.ID, "the application "+name, shown)
 		deploy, scope := "choreo iam environment deploy", ""
 		if project != "" {

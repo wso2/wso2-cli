@@ -227,6 +227,7 @@ type applyResult struct {
 // stops the deploy before anything is sent, naming the value.
 func environmentsDeploy(command *cobra.Command, flags *environmentDeployFlags) module.Handler {
 	return func(ctx context.Context, request module.Request) (result.Result, error) {
+		started := time.Now()
 		positional := command.Flags().Args()
 		if len(positional) > 1 {
 			return result.Result{}, deployUsageProblem("choreo iam environment deploy takes at most one " +
@@ -259,7 +260,8 @@ func environmentsDeploy(command *cobra.Command, flags *environmentDeployFlags) m
 		path := "/environments/" + url.PathEscape(target.ID) + "/apply"
 		rerun := deployCommand(target.ID, project, flags, "")
 
-		probe := &draftProbe{client: client, project: project, path: path}
+		probe := &draftProbe{client: client, project: project, path: path,
+			deadline: draftWaitDeadline(ctx, started)}
 		dry, err := awaitSharedChanges(ctx, probe, flags.shared)
 		if err != nil {
 			return result.Result{}, callFailed(err, "check the deploy to "+target.ID, request.Context.Endpoint)
@@ -346,14 +348,20 @@ func environmentsDeploy(command *cobra.Command, flags *environmentDeployFlags) m
 // names is not in the draft yet, since a resource deleted moments ago only
 // shows there a few seconds later.
 func awaitSharedChanges(ctx context.Context, probe *draftProbe, names []string) (applyResult, error) {
-	start := time.Now()
+	bounded, cancel := context.WithDeadline(ctx, probe.deadline)
+	defer cancel()
+	var last applyResult
 	for read := 1; ; read++ {
-		dry, err := probe.dryRun(ctx)
+		dry, err := probe.dryRun(bounded)
 		if err != nil {
+			if read > 1 && ctx.Err() == nil && bounded.Err() != nil {
+				return last, nil
+			}
 			return dry, err
 		}
+		last = dry
 		missing := absentShared(dry, names)
-		if len(missing) == 0 || read == draftPolls || time.Since(start) > draftWaitLimit {
+		if len(missing) == 0 || read == draftPolls || bounded.Err() != nil {
 			return dry, nil
 		}
 		if read == 1 {
@@ -362,6 +370,7 @@ func awaitSharedChanges(ctx context.Context, probe *draftProbe, names []string) 
 		select {
 		case <-ctx.Done():
 			return dry, ctx.Err()
+		case <-bounded.Done():
 		case <-time.After(draftPollInterval):
 		}
 	}
