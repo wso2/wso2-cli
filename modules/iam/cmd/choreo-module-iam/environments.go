@@ -323,10 +323,10 @@ func environmentsDeploy(command *cobra.Command, flags *environmentDeployFlags) m
 		}
 		next := "Applications deployed here mint tokens at " + target.issuer() + "/oauth2/token: run choreo iam " +
 			"app token create <app> --resource <identifier> --client-secret-file <file> --env " + target.ID +
-			" --project " + project + "."
+			" --project " + shellWord(project) + "."
 		if onlyDeletions(selected) {
 			next = "The deletions are deployed to " + target.ID + "; once every environment has them, " +
-				"run choreo project delete " + project + " to remove the project."
+				"run choreo project delete " + shellWord(project) + " to remove the project."
 		}
 		if applied.Queued {
 			next = "Another deploy was running; this one is applied when it finishes. " +
@@ -334,7 +334,7 @@ func environmentsDeploy(command *cobra.Command, flags *environmentDeployFlags) m
 			if onlyDeletions(selected) {
 				next = "Another deploy was running; these deletions are applied when it finishes. Wait until " +
 					"choreo iam environment list shows " + target.ID + " running " + orDash(applied.Diff.ToVersion) +
-					" before you run choreo project delete " + project + "."
+					" before you run choreo project delete " + shellWord(project) + "."
 			}
 		}
 		return applyReport(target, project, applied.Recorded, false, applied.Diff.ToVersion, selected).
@@ -421,7 +421,7 @@ func selectChanges(dry applyResult, flags *environmentDeployFlags, rerun func(wi
 // deployCommand is the deploy as this one was asked for, leaving out the
 // --shared name without, when one is given.
 func deployCommand(environment, project string, flags *environmentDeployFlags, without string) string {
-	command := "choreo iam environment deploy " + environment + " --project " + project
+	command := "choreo iam environment deploy " + environment + " --project " + shellWord(project)
 	for _, name := range flags.shared {
 		if name != without {
 			command += " --shared " + shellWord(name)

@@ -20,7 +20,6 @@ import (
 	"context"
 	"net/url"
 	"strconv"
-	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -118,6 +117,11 @@ func resourceServersDelete(command *cobra.Command, flags *resourceServerDeleteFl
 			return result.Result{}, callFailed(err, "delete the resource server", request.Context.Endpoint)
 		}
 		probe.await(ctx, found.ID, "the deletion of "+found.Identifier, removedFrom(before))
+		deploy := "choreo iam environment deploy"
+		if project != "" {
+			deploy += " --project " + shellWord(project)
+		}
+		deploy += " --shared " + shellWord(found.Name)
 		return result.New(ResourceServerRemovalSchema).
 			With("id", "Deleted", found.ID).
 			With("name", "Name", found.Name).
@@ -125,8 +129,8 @@ func resourceServersDelete(command *cobra.Command, flags *resourceServerDeleteFl
 			With("permissions", "Permissions deleted", strconv.Itoa(len(resources.Resources))).
 			With(NextField, "Next",
 				"Where the deployment has environments (WSO2 Cloud), they keep minting tokens for "+
-					found.Identifier+" until the deletion is deployed: run choreo iam environment deploy --shared "+
-					shellWord(found.Name)+". Elsewhere no new token is minted for it."), nil
+					found.Identifier+" until the deletion is deployed: run "+deploy+". Elsewhere no new token is "+
+					"minted for it."), nil
 	}
 }
 
@@ -135,11 +139,4 @@ func resourceServersDelete(command *cobra.Command, flags *resourceServerDeleteFl
 // command.
 func deleteUsageProblem(message, recovery string) error {
 	return problem.New(problem.CategoryUsage, "iam.invalid_argument", message).WithRecovery(recovery)
-}
-
-func shellWord(word string) string {
-	if strings.ContainsAny(word, " \t'\"") {
-		return strconv.Quote(word)
-	}
-	return word
 }

@@ -145,8 +145,8 @@ func appsCreate(command *cobra.Command, flags *appCreateFlags) module.Handler {
 			await(ctx, created.ID, "the application "+name, shown)
 		deploy, scope := "choreo iam environment deploy", ""
 		if project != "" {
-			deploy += " --project " + project
-			scope = " --project " + project
+			deploy += " --project " + shellWord(project)
+			scope = " --project " + shellWord(project)
 		}
 		return report.With(NextField, "Next",
 			"Deploy it with "+deploy+", then mint a token with choreo iam app token create "+

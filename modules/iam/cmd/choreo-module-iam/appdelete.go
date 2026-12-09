@@ -82,7 +82,7 @@ func appsDelete(command *cobra.Command, flags *appDeleteFlags) module.Handler {
 		next := "Deploy the deletion with choreo iam environment deploy before deleting its project: " +
 			"an application still deployed when its project goes cannot be removed from the environment."
 		if project != "" {
-			next = "Deploy the deletion with choreo iam environment deploy --project " + project +
+			next = "Deploy the deletion with choreo iam environment deploy --project " + shellWord(project) +
 				" before deleting the project: an application still deployed when its project goes " +
 				"cannot be removed from the environment."
 		}

@@ -189,7 +189,7 @@ func TestResourceServerDeleteWaitsForTheDraftOfTheNamedProject(t *testing.T) {
 		t.Fatalf("problem %+v after %v", outcome.Problem, draft.calls)
 	}
 	if out := renderFields(outcome); !strings.Contains(out, "until the deletion is deployed: run choreo iam "+
-		"environment deploy --shared \"Hello API\"") {
+		"environment deploy --project shop --shared 'Hello API'") {
 		t.Fatalf("the result was\n%s", out)
 	}
 }
@@ -303,7 +303,7 @@ func TestEnvironmentDeployDoesNotRepeatTheSharedNameItRefuses(t *testing.T) {
 	draft := newLaggingDraft(t, 0, "", appChange("added")+","+sharedRS)
 	outcome := runApps(draft.URL, "shop", []string{"environment", "deploy"}, "--shared", "hello-api",
 		"--shared", "typo name")
-	if outcome.Problem == nil || !strings.Contains(outcome.Problem.Message, `--shared "typo name" names no`) ||
+	if outcome.Problem == nil || !strings.Contains(outcome.Problem.Message, `--shared 'typo name' names no`) ||
 		!strings.Contains(outcome.Problem.Message, "--project shop --shared hello-api --dry-run") {
 		t.Fatalf("problem %+v", outcome.Problem)
 	}
@@ -319,5 +319,19 @@ func TestAnAnswerThatIsNotJSONIsReportedAsSuchNotAsUnreachable(t *testing.T) {
 	if outcome.Problem == nil || outcome.Problem.Code != "iam.unexpected_answer" ||
 		outcome.Problem.Category != problem.CategoryProductService {
 		t.Fatalf("problem %+v", outcome.Problem)
+	}
+}
+
+func TestShellWordQuotesForAPOSIXShell(t *testing.T) {
+	for word, want := range map[string]string{
+		"hello-api":  "hello-api",
+		"My Project": "'My Project'",
+		`Team\API`:   `'Team\API'`,
+		"it's":       `'it'\''s'`,
+		"":           "''",
+	} {
+		if got := shellWord(word); got != want {
+			t.Errorf("shellWord(%q) = %s, want %s", word, got, want)
+		}
 	}
 }
