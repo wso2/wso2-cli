@@ -257,23 +257,16 @@ func environmentsDeploy(command *cobra.Command, flags *environmentDeployFlags) m
 			return result.Result{}, err
 		}
 		path := "/environments/" + url.PathEscape(target.ID) + "/apply"
-		rerun := "choreo iam environment deploy " + target.ID + " --project " + project
-		for _, name := range flags.shared {
-			rerun += " --shared " + name
-		}
-		if flags.includeShared {
-			rerun += " --include-shared"
-		}
-		if flags.withDeps {
-			rerun += " --with-dependencies"
-		}
+		rerun := deployCommand(target.ID, project, flags, "")
 
 		probe := &draftProbe{client: client, project: project, path: path}
 		dry, err := awaitSharedChanges(ctx, probe, flags.shared)
 		if err != nil {
 			return result.Result{}, callFailed(err, "check the deploy to "+target.ID, request.Context.Endpoint)
 		}
-		selected, withShared, err := selectChanges(dry, flags, rerun)
+		selected, withShared, err := selectChanges(dry, flags, func(without string) string {
+			return deployCommand(target.ID, project, flags, without)
+		})
 		if err != nil {
 			return result.Result{}, err
 		}
@@ -329,7 +322,8 @@ func environmentsDeploy(command *cobra.Command, flags *environmentDeployFlags) m
 			return result.Result{}, callFailed(err, "deploy to "+target.ID, request.Context.Endpoint)
 		}
 		next := "Applications deployed here mint tokens at " + target.issuer() + "/oauth2/token: run choreo iam " +
-			"app token create <app> --resource <identifier> --client-secret-file <file>."
+			"app token create <app> --resource <identifier> --client-secret-file <file> --env " + target.ID +
+			" --project " + project + "."
 		if onlyDeletions(selected) {
 			next = "The deletions are deployed to " + target.ID + "; once every environment has them, " +
 				"run choreo project delete " + project + " to remove the project."
@@ -397,7 +391,8 @@ func onlyDeletions(sent []change) bool {
 // selectChanges is what this deploy sends: the project's pending changes, and
 // the shared ones the flags name. withShared says a selection must be sent,
 // because without one a project's apply leaves shared changes out.
-func selectChanges(dry applyResult, flags *environmentDeployFlags, rerun string) ([]change, bool, error) {
+func selectChanges(dry applyResult, flags *environmentDeployFlags, rerun func(without string) string) (
+	[]change, bool, error) {
 	wanted := map[string]bool{}
 	for _, name := range flags.shared {
 		wanted[name] = false
@@ -416,11 +411,29 @@ func selectChanges(dry applyResult, flags *environmentDeployFlags, rerun string)
 	}
 	for _, name := range flags.shared {
 		if !wanted[name] {
-			return nil, false, deployUsageProblem("--shared " + name + " names no pending shared change" +
-				sharedClause(sharedNames(dry)) + "; run " + rerun + " --dry-run to see what is pending")
+			return nil, false, deployUsageProblem("--shared " + shellWord(name) + " names no pending shared " +
+				"change" + sharedClause(sharedNames(dry)) + "; run " + rerun(name) + " --dry-run to see what is pending")
 		}
 	}
 	return selected, withShared, nil
+}
+
+// deployCommand is the deploy as this one was asked for, leaving out the
+// --shared name without, when one is given.
+func deployCommand(environment, project string, flags *environmentDeployFlags, without string) string {
+	command := "choreo iam environment deploy " + environment + " --project " + project
+	for _, name := range flags.shared {
+		if name != without {
+			command += " --shared " + shellWord(name)
+		}
+	}
+	if flags.includeShared {
+		command += " --include-shared"
+	}
+	if flags.withDeps {
+		command += " --with-dependencies"
+	}
+	return command
 }
 
 func hasKey(set map[string]bool, key string) bool {

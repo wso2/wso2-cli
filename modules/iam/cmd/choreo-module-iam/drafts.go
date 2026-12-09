@@ -51,14 +51,17 @@ type draftProbe struct {
 	path    string
 }
 
-// newDraftProbe is nil when there is no project to dry-run, or its
-// environments cannot be read; the write it guards then goes unwatched.
+// newDraftProbe is nil when there is no project to dry-run, as on a
+// deployment without environments, or when the project's environments cannot
+// be read, which it says; the write it guards then goes unwatched.
 func newDraftProbe(ctx context.Context, client thunder.Client, project, endpoint string) *draftProbe {
 	if project == "" {
 		return nil
 	}
 	environments, err := readEnvironments(ctx, client, project, endpoint)
 	if err != nil || len(environments) == 0 {
+		fmt.Fprintln(os.Stderr, "Not waiting for the IAM draft: the environments of "+project+
+			" could not be read; check with choreo iam environment deploy --dry-run before deploying.")
 		return nil
 	}
 	return &draftProbe{client: client, project: project,

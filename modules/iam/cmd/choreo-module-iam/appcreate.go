@@ -77,6 +77,9 @@ func appsCreate(command *cobra.Command, flags *appCreateFlags) module.Handler {
 		if err != nil {
 			return result.Result{}, err
 		}
+		if flags.project != "" && flags.ou != "" {
+			return result.Result{}, appUsageProblem("--project and --ou both place the application; give one")
+		}
 		project := flags.project
 		if project == "" && flags.ou == "" {
 			project = request.Context.Project
@@ -140,9 +143,14 @@ func appsCreate(command *cobra.Command, flags *appCreateFlags) module.Handler {
 		// After the secret is written, so a wait the shell cuts short loses no secret.
 		newDraftProbe(ctx, client, project, request.Context.Endpoint).
 			await(ctx, created.ID, "the application "+name, shown)
+		deploy, scope := "choreo iam environment deploy", ""
+		if project != "" {
+			deploy += " --project " + project
+			scope = " --project " + project
+		}
 		return report.With(NextField, "Next",
-			"Deploy it with choreo iam environment deploy, then mint a token with choreo iam app token create "+
-				name+" --resource <identifier> --client-secret-file <file>."), nil
+			"Deploy it with "+deploy+", then mint a token with choreo iam app token create "+
+				name+" --resource <identifier> --client-secret-file <file>"+scope+"."), nil
 	}
 }
 

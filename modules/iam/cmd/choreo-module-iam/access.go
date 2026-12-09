@@ -18,6 +18,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sort"
 	"strings"
@@ -68,11 +69,19 @@ func asFailure(err error, out *thunder.Failure) bool {
 // input and flags rather than at logs the deployment holds and this refusal
 // already explains.
 func callFailed(err error, attempted, endpoint string) error {
+	var syntax *json.SyntaxError
+	var shape *json.UnmarshalTypeError
+	if errors.As(err, &syntax) || errors.As(err, &shape) {
+		return problem.New(problem.CategoryProductService, "iam.unexpected_answer",
+			"the deployment at "+endpoint+" answered the call to "+attempted+" in a form this module "+
+				"cannot read: "+err.Error()).
+			WithRecovery("Check that the context points at an IAM deployment this module supports, then retry.")
+	}
 	var refusal thunder.Failure
 	if !asFailure(err, &refusal) {
-		return moduleProblem("iam.deployment_unreachable",
-			"the shell could not reach the deployment at "+endpoint+" to "+attempted,
-			"Check that this machine can reach that URL, then retry.")
+		return problem.New(problem.CategoryUnreachable, "iam.deployment_unreachable",
+			"the shell could not reach the deployment at "+endpoint+" to "+attempted).
+			WithRecovery("Check that this machine can reach that URL, then retry.")
 	}
 	if refusal.Status == 401 || refusal.Status == 403 {
 		return moduleProblem("iam.not_authorized",

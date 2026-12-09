@@ -25,6 +25,7 @@ import (
 	"testing"
 
 	"github.com/wso2/wso2-cli/sdk/module"
+	"github.com/wso2/wso2-cli/sdk/problem"
 	"github.com/wso2/wso2-cli/sdk/testkit"
 )
 
@@ -271,4 +272,52 @@ func queueApplies(next http.Handler) http.Handler {
 		r.Body = io.NopCloser(strings.NewReader(string(body)))
 		next.ServeHTTP(w, r)
 	})
+}
+
+func TestAppCreateRefusesBothProjectAndOU(t *testing.T) {
+	draft := newLaggingDraft(t, 0, "", "")
+	outcome := runApps(draft.URL, "", []string{"app", "create"}, "hello-client", "--project", "shop", "--ou", "ou-1")
+	if outcome.Problem == nil || outcome.Problem.Code != "iam.invalid_argument" || len(draft.calls) != 0 {
+		t.Fatalf("problem %+v after %v", outcome.Problem, draft.calls)
+	}
+}
+
+func TestAppCreateKeepsTheProjectInItsNextSteps(t *testing.T) {
+	draft := newLaggingDraft(t, 0, "", appChange("added"))
+	outcome := runApps(draft.URL, "", []string{"app", "create"}, "hello-client", "--project", "shop")
+	if out := renderFields(outcome); !strings.Contains(out, "environment deploy --project shop") ||
+		!strings.Contains(out, "--client-secret-file <file> --project shop") {
+		t.Fatalf("the result was\n%s", out)
+	}
+}
+
+func TestEnvironmentDeployNamesItsTargetInTheTokenCommand(t *testing.T) {
+	draft := newLaggingDraft(t, 0, "", appChange("added"))
+	outcome := runApps(draft.URL, "shop", []string{"environment", "deploy"})
+	if out := renderFields(outcome); !strings.Contains(out, "--env development --project shop") {
+		t.Fatalf("the result was\n%s", out)
+	}
+}
+
+func TestEnvironmentDeployDoesNotRepeatTheSharedNameItRefuses(t *testing.T) {
+	draft := newLaggingDraft(t, 0, "", appChange("added")+","+sharedRS)
+	outcome := runApps(draft.URL, "shop", []string{"environment", "deploy"}, "--shared", "hello-api",
+		"--shared", "typo name")
+	if outcome.Problem == nil || !strings.Contains(outcome.Problem.Message, `--shared "typo name" names no`) ||
+		!strings.Contains(outcome.Problem.Message, "--project shop --shared hello-api --dry-run") {
+		t.Fatalf("problem %+v", outcome.Problem)
+	}
+}
+
+func TestAnAnswerThatIsNotJSONIsReportedAsSuchNotAsUnreachable(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`<html>proxy</html>`))
+	}))
+	t.Cleanup(server.Close)
+	outcome := runApps(server.URL, "shop", []string{"environment", "list"})
+	if outcome.Problem == nil || outcome.Problem.Code != "iam.unexpected_answer" ||
+		outcome.Problem.Category != problem.CategoryProductService {
+		t.Fatalf("problem %+v", outcome.Problem)
+	}
 }
