@@ -333,3 +333,47 @@ func renderFields(outcome testkit.Outcome) string {
 	}
 	return b.String()
 }
+
+func runResourceServerCreate(server string, arguments ...string) testkit.Outcome {
+	return testkit.Run(context.Background(), moduleOptions(), commands().Commands(), testkit.Invocation{
+		Command:   []string{"resource-server", "create"},
+		Arguments: arguments,
+		Context:   module.Context{Name: "c1", Endpoint: server},
+		Access:    &testkit.Access{Token: "brokered-token"},
+	})
+}
+
+var singleOU = route{body: `{"totalResults":1,"organizationUnits":[{"id":"ou-default","handle":"default"}]}`}
+
+func TestCreatingAResourceServerAcceptsAnAbsoluteURIWithoutAHost(t *testing.T) {
+	server := newRoutedStub(t, map[string]route{
+		"GET /organization-units": singleOU,
+		"POST /resource-servers": {status: http.StatusCreated,
+			body: `{"id":"rs-1","name":"Cloud","identifier":"urn:wso2:cloud"}`},
+	}, nil)
+	outcome := runResourceServerCreate(server.URL, "Cloud", "--identifier", "urn:wso2:cloud")
+	if outcome.Err != nil || outcome.Problem != nil {
+		t.Fatalf("urn:wso2:cloud was refused: err=%v problem=%+v", outcome.Err, outcome.Problem)
+	}
+	for _, refused := range []string{"urn:", "https://example.test/hello#part", "/hello"} {
+		if absoluteURI(refused) {
+			t.Errorf("%q was taken for an absolute URI", refused)
+		}
+	}
+}
+
+func TestCreatingAResourceServerReportsAPermissionRefusedAfterItExistsAsAProblem(t *testing.T) {
+	server := newRoutedStub(t, map[string]route{
+		"GET /organization-units": singleOU,
+		"POST /resource-servers": {status: http.StatusCreated,
+			body: `{"id":"rs-1","name":"Hello API","identifier":"https://hello.example.test"}`},
+	}, nil)
+	outcome := runResourceServerCreate(server.URL, "Hello API", "--identifier", "https://hello.example.test",
+		"--permission", "read")
+	if outcome.Problem == nil || outcome.Problem.Code != "iam.permission_refused" ||
+		!strings.Contains(outcome.Problem.Message, "id rs-1") ||
+		!strings.Contains(outcome.Problem.Message, "permissions created: none") ||
+		!strings.Contains(outcome.Problem.Recovery, "resource-server delete rs-1") {
+		t.Fatalf("problem %+v", outcome.Problem)
+	}
+}

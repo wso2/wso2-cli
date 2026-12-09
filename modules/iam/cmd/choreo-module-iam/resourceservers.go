@@ -139,11 +139,15 @@ func createResourceServer(
 	for _, handle := range flags.permissions {
 		permission := map[string]any{"name": handle, "handle": handle}
 		if err := client.Post(ctx, "/resource-servers/"+created.ID+"/resources", permission, nil); err != nil {
-			return report.
-				With("permissions", "Permissions", strings.Join(granted, " ")).
-				With(NextField, "Next", "The resource server was created and the permission "+
-					handle+" was refused. Add it in the deployment's console, or delete the "+
-					"resource server and create it again with every --permission."), nil
+			done := "none"
+			if len(granted) > 0 {
+				done = strings.Join(granted, " ")
+			}
+			return result.Result{}, moduleProblem("iam.permission_refused",
+				"the resource server "+created.Identifier+" was created (id "+created.ID+") but its permission "+
+					handle+" was refused ("+err.Error()+"); permissions created: "+done,
+				"Run choreo iam resource-server delete "+created.ID+" --yes, then create it again with every "+
+					"--permission, or add "+handle+" in the deployment's console.")
 		}
 		granted = append(granted, handle)
 	}
@@ -186,8 +190,10 @@ func resourceServerName(positional []string, flags resourceServerFlags) (string,
 }
 
 // absoluteURI reports whether value is a URI with a scheme and no fragment,
-// which is what RFC 8707 requires of a resource indicator.
+// which is what RFC 8707 requires of a resource indicator. A host is not
+// required: WSO2 Cloud's own resource server is urn:wso2:cloud.
 func absoluteURI(value string) bool {
 	parsed, err := url.Parse(value)
-	return err == nil && parsed.Scheme != "" && parsed.Host != "" && parsed.Fragment == ""
+	return err == nil && parsed.Scheme != "" && (parsed.Host != "" || parsed.Opaque != "" || parsed.Path != "") &&
+		parsed.Fragment == "" && !strings.HasSuffix(value, "#")
 }
