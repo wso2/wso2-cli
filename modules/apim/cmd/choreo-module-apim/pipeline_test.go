@@ -219,3 +219,14 @@ func TestApisUndeployThroughAPipelineUndeploysEachServingGatewayInItsEnvironment
 		t.Fatalf("the last call was\n%s\nwant\n%s", last, want)
 	}
 }
+
+func TestApisDeployWaitRefusesANonPositiveTimeoutBeforeDeploying(t *testing.T) {
+	var posted string
+	var calls []string
+	server := pipelineServer(t, `{"list":[{"environment":"development","gateways":[
+		{"gatewayId":"dev-default","isDefault":true}]}]}`, &posted, &calls)
+	outcome := runDeploy(server, "hello-api", "--wait", "--wait-timeout", "0s")
+	if outcome.Problem == nil || outcome.Problem.Code != "apim.invalid_argument" || posted != "" {
+		t.Fatalf("problem %+v, posted %q", outcome.Problem, posted)
+	}
+}

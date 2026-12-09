@@ -331,7 +331,7 @@ func commands() *cobratree.Tree {
 	cobratree.ResultFields(projectsCreateCommand, "id", "displayName", "organizationId", NextField)
 	cobratree.ResultFields(apisListCommand, "count", "rows", NextField)
 	cobratree.ResultFields(apisCreateCommand, "id", "displayName", "version", "context", NextField)
-	cobratree.ResultFields(apisDeployCommand, "deploymentId", "apiId", "gatewayId", "status", NextField)
+	cobratree.ResultFields(apisDeployCommand, "apiId", "environment", "rows", "deploymentId", "gatewayId", "status", NextField)
 	cobratree.ResultFields(gatewayRegisterCommand, "id", "displayName", "functionalityType", "endpoints", "token", NextField)
 	cobratree.ResultFields(gatewayTokenCreateCommand, "gatewayId", "token", NextField)
 	cobratree.ResultFields(gatewayApisListCommand, "count", "rows", NextField)

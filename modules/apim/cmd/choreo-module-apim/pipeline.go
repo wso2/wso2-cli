@@ -93,6 +93,10 @@ func readPipeline(ctx context.Context, client platform.Client, projectID, apiID 
 // named the deployment prepares one from the API as it stands.
 func deployThroughPipeline(ctx context.Context, client platform.Client, request module.Request,
 	api deployedAPI, stages []pipelineStage, flags apisDeployFlags) (result.Result, error) {
+	if flags.wait && flags.waitTimeout <= 0 {
+		return result.Result{}, usageProblem("--wait-timeout must be longer than zero",
+			"Run choreo apim api deploy "+api.ID+" --wait --wait-timeout 3m.")
+	}
 	stage, err := chooseStage(stages, flags.environment, api.ID)
 	if err != nil {
 		return result.Result{}, err
@@ -230,9 +234,14 @@ func waitForPipeline(ctx context.Context, client platform.Client, request module
 	environment string, gatewayIDs []string, timeout time.Duration) ([]pipelineGateway, error) {
 	deadline := time.Now().Add(timeout)
 	for {
-		stages, _, err := readPipeline(ctx, client, api.ProjectID, api.ID)
+		stages, found, err := readPipeline(ctx, client, api.ProjectID, api.ID)
 		if err != nil {
 			return nil, callFailed(err, "read the deployments of the API "+api.ID, request.Context.Endpoint)
+		}
+		if !found {
+			return nil, moduleProblem("apim.deploy_failed",
+				"the deployments of the API "+api.ID+" stopped being readable while waiting",
+				"Run choreo apim api deploy "+api.ID+" --wait again.")
 		}
 		var current []pipelineGateway
 		done := true
