@@ -25,6 +25,7 @@ import (
 	"testing"
 
 	"github.com/wso2/wso2-cli/sdk/module"
+	"github.com/wso2/wso2-cli/sdk/problem"
 	"github.com/wso2/wso2-cli/sdk/testkit"
 )
 
@@ -268,4 +269,64 @@ func TestApisInvokeNeedsTheGatewayNamedWhenTheApiIsOnSeveral(t *testing.T) {
 		t.Fatalf("problem = %+v, want apim.invalid_argument naming --gateway-id", outcome.Problem)
 	}
 	mustSucceed(t, platform.run("invoke", "hello-api-v1", "--gateway-id", "c1-gateway"))
+}
+
+func TestApisInvokeWithATokenFileSendsThatTokenAndAsksForNoApiAccess(t *testing.T) {
+	platform := newFakePlatform(t)
+	file := writeFixture(t, "token", "minted-elsewhere\n")
+	outcome := platform.run("invoke", "hello-api-v1", "--token-file", file)
+	mustSucceed(t, outcome)
+	if len(outcome.AccessRequests) != 1 {
+		t.Fatalf("--token-file still asked for api access: %+v", outcome.AccessRequests)
+	}
+	if got := platform.apiHeaders.Get("Authorization"); got != "Bearer minted-elsewhere" {
+		t.Fatalf("the API was sent Authorization %q", got)
+	}
+	if strings.Contains(rendered(outcome), "minted-elsewhere") {
+		t.Fatalf("the result carries the token:\n%s", rendered(outcome))
+	}
+}
+
+func TestApisInvokeRefusesATokenFileThatDoesNotHoldOneToken(t *testing.T) {
+	platform := newFakePlatform(t)
+	for _, content := range []string{"", "two tokens"} {
+		file := writeFixture(t, "token", content)
+		outcome := platform.run("invoke", "hello-api-v1", "--token-file", file)
+		if outcome.Problem == nil || outcome.Problem.Code != "apim.invalid_argument" {
+			t.Fatalf("a token file holding %q was accepted: %+v", content, outcome.Problem)
+		}
+	}
+}
+
+func TestApisInvokeRefusesNoTokenWithATokenFile(t *testing.T) {
+	platform := newFakePlatform(t)
+	file := writeFixture(t, "token", "t")
+	outcome := platform.run("invoke", "hello-api-v1", "--no-token", "--token-file", file)
+	if outcome.Problem == nil {
+		t.Fatalf("--no-token with --token-file was accepted")
+	}
+}
+
+func TestApisTokenOnAContextThatCannotExchangePointsAtAnApplicationToken(t *testing.T) {
+	// On WSO2 Cloud the shell refuses the API record: a token for the API
+	// comes from an application of the environment's identity provider.
+	platform := newFakePlatform(t)
+	denied := problem.New(problem.CategoryAuthPolicy, "auth.invocation_unavailable", "cannot exchange")
+	for _, command := range []string{"get-token", "invoke"} {
+		outcome := testkit.Run(context.Background(), moduleOptions(), commands().Commands(), testkit.Invocation{
+			Command:        []string{"api", command},
+			Arguments:      []string{"hello-api-v1"},
+			Context:        module.Context{Name: "c1", Endpoint: platform.server.URL},
+			Access:         &testkit.Access{Token: "control-plane-token"},
+			AccessByRecord: map[string]*testkit.Access{module.RecordAPI: {Deny: &denied}},
+		})
+		if outcome.Problem == nil || outcome.Problem.Code != "auth.invocation_unavailable" {
+			t.Fatalf("%s: problem = %+v, want the shell's own code", command, outcome.Problem)
+		}
+		for _, named := range []string{"choreo iam app token", "--resource " + helloAudience, "--token-file"} {
+			if !strings.Contains(outcome.Problem.Recovery, named) {
+				t.Errorf("%s: the recovery %q does not name %q", command, outcome.Problem.Recovery, named)
+			}
+		}
+	}
 }

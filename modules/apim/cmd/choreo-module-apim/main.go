@@ -242,7 +242,7 @@ func commands() *cobratree.Tree {
 	apisCommand.AddCommand(apisDeleteCommand)
 
 	apisInvokeCommand := &cobra.Command{
-		Use:     "invoke <api-id> [path] [-X <method>] [-H <name: value>]... [-d <body>] [--gateway-id <id>] [--no-token]",
+		Use:     "invoke <api-id> [path] [-X <method>] [-H <name: value>]... [-d <body>] [--gateway-id <id>] [--no-token | --token-file <file>]",
 		Short:   "Call a deployed API through its gateway, with a token minted for it.",
 		Example: "  choreo apim api invoke <api-id> /path -X GET",
 	}
@@ -255,6 +255,8 @@ func commands() *cobratree.Tree {
 		"The handle of the gateway to call, when the API is deployed on more than one.")
 	apisInvokeCommand.Flags().BoolVar(&invokeFlags.noToken, "no-token", false,
 		"Send no token, to see what the gateway answers an anonymous caller.")
+	apisInvokeCommand.Flags().StringVar(&invokeFlags.tokenFile, "token-file", "",
+		"A file holding the bearer token to send, instead of one minted from the login.")
 	apisCommand.AddCommand(apisInvokeCommand)
 
 	apisTokenCommand := &cobra.Command{

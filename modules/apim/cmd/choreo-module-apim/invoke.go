@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -33,6 +34,7 @@ import (
 
 	"github.com/wso2/wso2-cli/modules/apim/internal/platform"
 	"github.com/wso2/wso2-cli/sdk/module"
+	"github.com/wso2/wso2-cli/sdk/problem"
 	"github.com/wso2/wso2-cli/sdk/result"
 )
 
@@ -59,6 +61,7 @@ type apisInvokeFlags struct {
 	data      string
 	gatewayID string
 	noToken   bool
+	tokenFile string
 }
 
 type apisTokenFlags struct {
@@ -122,7 +125,7 @@ func apisToken(command *cobra.Command, flags *apisTokenFlags) module.Handler {
 			Audience: InvocationAudience, Record: module.RecordAPI, Resource: api.audience(),
 		})
 		if err != nil {
-			return result.Result{}, err
+			return result.Result{}, invocationUnavailable(err, apiID, api.audience())
 		}
 		fmt.Fprintln(os.Stderr, invocationTokenNote)
 		return result.New(InvocationTokenSchema).
@@ -146,6 +149,10 @@ func apisInvoke(command *cobra.Command, flags *apisInvokeFlags) module.Handler {
 		if err != nil {
 			return result.Result{}, err
 		}
+		if flags.noToken && flags.tokenFile != "" {
+			return result.Result{}, usageProblem("--no-token and --token-file cannot be used together",
+				"Run choreo apim api invoke "+apiID+" <path> with one of them.")
+		}
 		client, err := controlPlane(ctx, request, scopeAPIRead, scopeAPIDeploymentRead, scopeGatewayRead)
 		if err != nil {
 			return result.Result{}, err
@@ -161,12 +168,18 @@ func apisInvoke(command *cobra.Command, flags *apisInvokeFlags) module.Handler {
 		target := strings.TrimSuffix(endpoint, "/") + "/" + strings.Trim(api.Context, "/") + path
 
 		token := ""
-		if !flags.noToken && api.audience() != "" {
+		switch {
+		case flags.tokenFile != "":
+			token, err = readTokenFile(flags.tokenFile)
+			if err != nil {
+				return result.Result{}, err
+			}
+		case !flags.noToken && api.audience() != "":
 			access, err := request.Access.Acquire(ctx, module.AccessRequest{
 				Audience: InvocationAudience, Record: module.RecordAPI, Resource: api.audience(),
 			})
 			if err != nil {
-				return result.Result{}, err
+				return result.Result{}, invocationUnavailable(err, apiID, api.audience())
 			}
 			token = access.Token
 		}
@@ -328,4 +341,35 @@ func noAudience(apiID string) error {
 		"the API "+apiID+" declares no jwt-auth audience, so there is no token to mint for it",
 		"Add a jwt-auth policy naming the API's audience to the API, or call it with "+
 			"choreo apim api invoke "+apiID+" <path>, which sends no token to an API that takes none.")
+}
+
+// invocationUnavailable keeps the shell's refusal of the API record, except
+// where the context can never mint a token for an API by exchange, as on WSO2
+// Cloud: there the token comes from an application of the API's identity
+// provider, so the recovery names how to get one and hand it to invoke.
+func invocationUnavailable(err error, apiID, audience string) error {
+	var refusal problem.Problem
+	if !errors.As(err, &refusal) || refusal.Code != "auth.invocation_unavailable" {
+		return err
+	}
+	return refusal.WithRecovery("Mint a token for " + audience + " with an application of the environment's " +
+		"identity provider: choreo iam app token <app> --resource " + audience +
+		" --client-secret-file <file> -o json | jq -r .token > token, then run choreo apim api invoke " +
+		apiID + " <path> --token-file token.")
+}
+
+// readTokenFile reads a bearer token from a file, so it never has to be typed
+// on a command line or echoed.
+func readTokenFile(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", usageProblem("the token file "+path+" could not be read: "+err.Error(),
+			"Name a file holding the bearer token with --token-file.")
+	}
+	token := strings.TrimSpace(string(data))
+	if token == "" || strings.ContainsAny(token, " \t\r\n") {
+		return "", usageProblem("the token file "+path+" does not hold one bearer token",
+			"Write the token alone to the file, as choreo iam app token -o json | jq -r .token does.")
+	}
+	return token, nil
 }
