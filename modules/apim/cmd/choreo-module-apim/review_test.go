@@ -77,29 +77,36 @@ func TestAPIListRefusesAPositionalArgument(t *testing.T) {
 
 func TestAnIndentedBodyPastTheLimitIsReturnedAsSent(t *testing.T) {
 	body := []byte("[" + strings.Repeat("1,", invocationBodyLimit/2-1) + "1]")
-	if got, _ := readableBody(body); got != string(body) {
+	if got, _ := readableBody(body, false); got != string(body) {
 		t.Fatalf("a body whose indented form passes the limit was indented to %d bytes", len(got))
 	}
 }
 
 func TestADeeplyNestedBodyIsNotIndented(t *testing.T) {
 	body := []byte(strings.Repeat("[", 10000) + strings.Repeat("]", 10000))
-	if got, _ := readableBody(body); got != string(body) {
+	if got, _ := readableBody(body, false); got != string(body) {
 		t.Fatalf("a deeply nested body was indented to %d bytes", len(got))
 	}
 }
 
 func TestABodyCutInsideACharacterLosesOnlyThatCharacter(t *testing.T) {
 	body := []byte("héllo")
-	got, encoding := readableBody(body[:2])
+	got, encoding := readableBody(body[:2], true)
 	if got != "h" || encoding != "" {
 		t.Fatalf("got %q (%s)", got, encoding)
 	}
 }
 
 func TestABodyThatIsNotTextIsReturnedInBase64(t *testing.T) {
-	got, encoding := readableBody([]byte{0xff, 0xfe, 0x00, 0x80, 'a'})
+	got, encoding := readableBody([]byte{0xff, 0xfe, 0x00, 0x80, 'a'}, false)
 	if encoding != "base64" || got != "//4AgGE=" {
+		t.Fatalf("got %q (%s)", got, encoding)
+	}
+}
+
+func TestAnUntruncatedBodyEndingMidCharacterIsReturnedInBase64(t *testing.T) {
+	got, encoding := readableBody([]byte{0xc3}, false)
+	if encoding != "base64" || got != "ww==" {
 		t.Fatalf("got %q (%s)", got, encoding)
 	}
 }

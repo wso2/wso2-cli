@@ -209,7 +209,7 @@ func apisInvoke(command *cobra.Command, flags *apisInvokeFlags) module.Handler {
 				"Check that this machine can reach the gateway's endpoint, then retry.")
 		}
 		defer func() { _ = answer.Body.Close() }()
-		body, err := io.ReadAll(io.LimitReader(answer.Body, invocationBodyLimit))
+		body, err := io.ReadAll(io.LimitReader(answer.Body, invocationBodyLimit+1))
 		if err != nil {
 			return result.Result{}, moduleProblem("apim.gateway_unreachable",
 				"the API at "+target+" answered "+strconv.Itoa(answer.StatusCode)+" but its body could not "+
@@ -224,7 +224,11 @@ func apisInvoke(command *cobra.Command, flags *apisInvokeFlags) module.Handler {
 			With("status", "Status", strconv.Itoa(answer.StatusCode)).
 			With("durationMs", "Duration (ms)", strconv.FormatInt(time.Since(started).Milliseconds(), 10)).
 			With("contentType", "Content-Type", answer.Header.Get("Content-Type"))
-		text, encoding := readableBody(body)
+		truncated := len(body) > invocationBodyLimit
+		if truncated {
+			body = body[:invocationBodyLimit]
+		}
+		text, encoding := readableBody(body, truncated)
 		if encoding != "" {
 			report = report.With("bodyEncoding", "Body encoding", encoding)
 		}
@@ -233,11 +237,11 @@ func apisInvoke(command *cobra.Command, flags *apisInvokeFlags) module.Handler {
 }
 
 // readableBody indents a JSON answer, and returns any other text exactly as
-// the API sent it. A result's strings must be UTF-8, so a body cut at the
-// limit loses a split last character, and one that is not text at all is
+// the API sent it. A result's strings must be UTF-8, so a body truncated at
+// the limit loses a split last character, and one that is not text at all is
 // returned in base64, with encoding saying so.
-func readableBody(body []byte) (text, encoding string) {
-	if !utf8.Valid(body) {
+func readableBody(body []byte, truncated bool) (text, encoding string) {
+	if truncated && !utf8.Valid(body) {
 		start := len(body) - 1
 		for start > 0 && len(body)-start < utf8.UTFMax && !utf8.RuneStart(body[start]) {
 			start--
