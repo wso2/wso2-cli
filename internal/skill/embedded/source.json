@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/wso2/agent-skills",
-  "commit": "c0919453e2257ace5acdb2a44e13f71a2ee13071",
+  "commit": "bcebec626f28b3323bb97fd6d1fa35416b5e32f6",
   "path": "plugins/choreo-cli/skills/choreo-cli",
-  "hash": "0621c52c989a04b5b4d9d25fc9c3f4f0e18964ebcd3c776b2ec80dca9a0c651f"
+  "hash": "e640c6a13ad92a5bebd4940c16066878da5c6460b379741d76da50618a2ceeaf"
 }
