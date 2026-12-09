@@ -34,7 +34,12 @@ type orgMgtStub struct {
 
 func newOrgMgtStub(t *testing.T, environments string) *orgMgtStub {
 	t.Helper()
-	stub := &orgMgtStub{dryRun: `{"dryRun":true,"diff":{"toVersion":"abc1234","summary":{"added":2}}}`,
+	stub := &orgMgtStub{dryRun: `{"dryRun":true,"diff":{"toVersion":"abc1234","summary":{"added":2},
+		"changes":[{"key":"resource_server/rs-1","id":"rs-1","name":"hello","resourceType":"resource_server",
+			"change":"added","section":"project"},
+			{"key":"resource_server/rs-2","id":"rs-2","name":"shared-api","resourceType":"resource_server",
+			"change":"added","section":"shared"},
+			{"key":"application/a-9","id":"a-9","name":"theirs","change":"added","section":"other"}]}}`,
 		applied: `{"gatewayId":"gw-dev","recorded":true,"diff":{"toVersion":"abc1234","summary":{"added":2}}}`}
 	stub.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -95,7 +100,8 @@ func TestEnvironmentDeployChecksWithADryRunThenAppliesTheProjectsChangesToTheFir
 		t.Fatalf("the calls were\n%s\nwant\n%s", strings.Join(stub.calls, "\n"), strings.Join(want, "\n"))
 	}
 	out := renderFields(outcome)
-	for _, carried := range []string{"recorded=true", "version=abc1234", "added 2", "https://dev-idp.example/oauth2/token"} {
+	for _, carried := range []string{"recorded=true", "version=abc1234", "changes=resource_server hello (added)\n",
+		"https://dev-idp.example/oauth2/token"} {
 		if !strings.Contains(out, carried) {
 			t.Errorf("the result does not carry %q:\n%s", carried, out)
 		}
@@ -104,9 +110,14 @@ func TestEnvironmentDeployChecksWithADryRunThenAppliesTheProjectsChangesToTheFir
 
 func TestEnvironmentDeployStopsAtAValueTheEnvironmentLacksAndAppliesNothing(t *testing.T) {
 	stub := newOrgMgtStub(t, twoEnvironments)
-	stub.dryRun = `{"dryRun":true,"missing":{"variables":["APPLICATION__X__CLIENT_ID"],
+	stub.dryRun = `{"dryRun":true,"diff":{"changes":[
+			{"id":"app-x","name":"Admin Console","change":"added","section":"needed"},
+			{"id":"app-y","name":"Elsewhere","change":"added","section":"other"}]},
+		"missing":{"variables":["APPLICATION__X__CLIENT_ID","APPLICATION__Y__CLIENT_ID"],
 		"references":[{"name":"APPLICATION__X__CLIENT_ID","kind":"variable","resourceType":"application",
-			"resourceName":"Admin Console","field":"clientId"}]}}`
+			"resourceId":"app-x","resourceName":"Admin Console","field":"clientId"},
+			{"name":"APPLICATION__Y__CLIENT_ID","kind":"variable","resourceType":"application",
+			"resourceId":"app-y","resourceName":"Elsewhere","field":"clientId"}]}}`
 	outcome := runApps(stub.URL, "shop", []string{"environment", "deploy"}, "development")
 	if outcome.Problem == nil || outcome.Problem.Code != "iam.values_missing" {
 		t.Fatalf("problem = %+v, want iam.values_missing", outcome.Problem)
@@ -115,26 +126,51 @@ func TestEnvironmentDeployStopsAtAValueTheEnvironmentLacksAndAppliesNothing(t *t
 		"variable APPLICATION__X__CLIENT_ID (used by application Admin Console, field clientId)") {
 		t.Fatalf("the refusal does not name the value and its use: %q", outcome.Problem.Message)
 	}
+	if strings.Contains(outcome.Problem.Message, "APPLICATION__Y") {
+		t.Fatalf("the refusal names a value of a resource this project's apply does not send: %q",
+			outcome.Problem.Message)
+	}
 	if len(stub.calls) != 2 {
 		t.Fatalf("a deploy missing a value went past the dry run: %v", stub.calls)
 	}
 }
 
-func TestEnvironmentDeployDryRunAndIncludeSharedApplyNothingAndScopeNothing(t *testing.T) {
+func TestEnvironmentDeployDryRunAppliesNothing(t *testing.T) {
 	stub := newOrgMgtStub(t, twoEnvironments)
-	outcome := runApps(stub.URL, "shop", []string{"environment", "deploy"}, "--include-shared", "--dry-run")
-	if outcome.Err != nil || outcome.Problem != nil {
-		t.Fatalf("environment deploy failed: err=%v problem=%v", outcome.Err, outcome.Problem)
+	outcome := runApps(stub.URL, "shop", []string{"environment", "deploy"}, "--dry-run")
+	if outcome.Err != nil || outcome.Problem != nil || len(stub.calls) != 2 {
+		t.Fatalf("problem %+v after %v", outcome.Problem, stub.calls)
 	}
-	if len(stub.calls) != 2 || stub.calls[1] != `POST /environments/development/apply {"version":"latest","dryRun":true}` {
-		t.Fatalf("the calls were %v", stub.calls)
-	}
-	if !strings.Contains(renderFields(outcome), "scope=every pending change") {
-		t.Fatalf("the result does not say the deploy spans the organization:\n%s", renderFields(outcome))
+	if !strings.Contains(renderFields(outcome), "dryRun=true") {
+		t.Fatalf("the result does not say it was a dry run:\n%s", renderFields(outcome))
 	}
 }
 
-func TestEnvironmentDeployWithNoProjectAndNoIncludeSharedIsRefused(t *testing.T) {
+func TestEnvironmentDeploySendsANamedSharedChangeAsASelectionAndNoOtherProjects(t *testing.T) {
+	for _, flag := range [][]string{{"--shared", "shared-api"}, {"--include-shared"}} {
+		stub := newOrgMgtStub(t, twoEnvironments)
+		outcome := runApps(stub.URL, "shop", []string{"environment", "deploy"}, flag...)
+		if outcome.Err != nil || outcome.Problem != nil {
+			t.Fatalf("%v: problem %+v", flag, outcome.Problem)
+		}
+		want := `POST /environments/development/apply {"version":"latest","project":"shop",` +
+			`"selection":["resource_server/rs-1","resource_server/rs-2"]}`
+		if stub.calls[2] != want {
+			t.Fatalf("%v: the apply was\n%s\nwant\n%s", flag, stub.calls[2], want)
+		}
+	}
+}
+
+func TestEnvironmentDeployRefusesASharedNameThatIsNotPending(t *testing.T) {
+	stub := newOrgMgtStub(t, twoEnvironments)
+	outcome := runApps(stub.URL, "shop", []string{"environment", "deploy"}, "--shared", "theirs")
+	if outcome.Problem == nil || outcome.Problem.Code != "iam.invalid_argument" ||
+		!strings.Contains(outcome.Problem.Message, "shared-api") || len(stub.calls) != 2 {
+		t.Fatalf("problem %+v after %v", outcome.Problem, stub.calls)
+	}
+}
+
+func TestEnvironmentDeployWithNoProjectIsRefused(t *testing.T) {
 	stub := newOrgMgtStub(t, twoEnvironments)
 	outcome := runApps(stub.URL, "", []string{"environment", "deploy"})
 	if outcome.Problem == nil || outcome.Problem.Code != "iam.invalid_argument" || len(stub.calls) != 0 {
@@ -181,4 +217,17 @@ func (s statusWriter) WriteHeader(int) { s.ResponseWriter.WriteHeader(s.status) 
 func (s statusWriter) Write(b []byte) (int, error) {
 	s.ResponseWriter.WriteHeader(s.status)
 	return s.ResponseWriter.Write(b)
+}
+
+func TestEnvironmentDeployOfAProjectWithOnlySharedChangesPointsAtIncludeShared(t *testing.T) {
+	stub := newOrgMgtStub(t, twoEnvironments)
+	stub.dryRun = `{"dryRun":true,"diff":{"changes":[
+		{"id":"rs-1","name":"hello","change":"added","section":"shared"},
+		{"id":"a-1","name":"other","change":"updated","section":"other"}]}}`
+	outcome := runApps(stub.URL, "shop", []string{"environment", "deploy"})
+	if outcome.Problem == nil || outcome.Problem.Code != "iam.nothing_to_deploy" ||
+		!strings.Contains(outcome.Problem.Message, "the pending shared changes are hello") ||
+		!strings.Contains(outcome.Problem.Recovery, "--shared <name>") || len(stub.calls) != 2 {
+		t.Fatalf("problem = %+v after %v", outcome.Problem, stub.calls)
+	}
 }

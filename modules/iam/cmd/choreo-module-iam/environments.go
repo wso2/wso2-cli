@@ -147,24 +147,48 @@ func environmentsList(flags *environmentListFlags) module.Handler {
 type environmentDeployFlags struct {
 	project       string
 	includeShared bool
+	shared        []string
 	dryRun        bool
 }
 
 // applyRequest is org-mgt-service's ApplyRequest, as much of it as this
 // command sends.
 type applyRequest struct {
-	Version string `json:"version"`
-	DryRun  bool   `json:"dryRun,omitempty"`
-	Project string `json:"project,omitempty"`
+	Version   string   `json:"version"`
+	DryRun    bool     `json:"dryRun,omitempty"`
+	Project   string   `json:"project"`
+	Selection []string `json:"selection,omitempty"`
 }
 
 type valueReference struct {
 	Name         string `json:"name"`
 	Kind         string `json:"kind"`
+	ResourceID   string `json:"resourceId"`
 	ResourceType string `json:"resourceType"`
 	ResourceName string `json:"resourceName"`
 	Field        string `json:"field"`
 }
+
+// change is one resource of a project-scoped apply's diff. The control plane
+// files it under a section: the project's own ("project"), one the project's
+// changes need ("needed"), one that belongs to no project ("shared"), or
+// another project's ("other").
+type change struct {
+	Key          string `json:"key"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	ResourceType string `json:"resourceType"`
+	Change       string `json:"change"`
+	Section      string `json:"section"`
+}
+
+func (c change) pending() bool { return c.Change != "" && c.Change != "unchanged" }
+
+func (c change) ofProject() bool {
+	return c.pending() && (c.Section == "project" || c.Section == "own" || c.Section == "needed")
+}
+
+func (c change) shared() bool { return c.pending() && c.Section == "shared" }
 
 type applyResult struct {
 	GatewayID string `json:"gatewayId"`
@@ -172,14 +196,8 @@ type applyResult struct {
 	Recorded  bool   `json:"recorded"`
 	Queued    bool   `json:"queued"`
 	Diff      struct {
-		FromVersion string `json:"fromVersion"`
-		ToVersion   string `json:"toVersion"`
-		Summary     struct {
-			Added     int `json:"added"`
-			Updated   int `json:"updated"`
-			Deleted   int `json:"deleted"`
-			Unchanged int `json:"unchanged"`
-		} `json:"summary"`
+		ToVersion string   `json:"toVersion"`
+		Changes   []change `json:"changes"`
 	} `json:"diff"`
 	Missing struct {
 		Variables  []string         `json:"variables"`
@@ -192,11 +210,12 @@ type applyResult struct {
 // the latest configuration version to the environment's identity provider, as
 // the console's "Deploy to <environment>" does.
 //
-// The apply is a project's by default, so only that project's own changes and
-// what they need reach the environment, never another team's pending shared
-// changes; --include-shared applies the whole organization's. A dry run comes
-// first, so a value the environment lacks stops the deploy before anything is
-// sent, naming the value, rather than at the identity provider's refusal.
+// The apply is always one project's, so another project's changes never ride
+// along. By default only the project's own changes and what they need are
+// sent; a shared change (one created outside any project) is sent only when
+// --include-shared or --shared names it, because it is the whole
+// organization's. A dry run comes first, so a value the environment lacks
+// stops the deploy before anything is sent, naming the value.
 func environmentsDeploy(command *cobra.Command, flags *environmentDeployFlags) module.Handler {
 	return func(ctx context.Context, request module.Request) (result.Result, error) {
 		positional := command.Flags().Args()
@@ -208,11 +227,9 @@ func environmentsDeploy(command *cobra.Command, flags *environmentDeployFlags) m
 		if project == "" {
 			project = request.Context.Project
 		}
-		if flags.includeShared {
-			project = ""
-		} else if project == "" {
+		if project == "" {
 			return result.Result{}, deployUsageProblem("choreo iam environment deploy needs the project " +
-				"whose changes to deploy, or --include-shared to deploy every pending change of the organization")
+				"whose changes to deploy: pass --project or select a context with one")
 		}
 		client, err := clientFor(ctx, request)
 		if err != nil {
@@ -231,25 +248,53 @@ func environmentsDeploy(command *cobra.Command, flags *environmentDeployFlags) m
 			return result.Result{}, err
 		}
 		path := "/environments/" + url.PathEscape(target.ID) + "/apply"
+		rerun := "choreo iam environment deploy " + target.ID + " --project " + project
+		for _, name := range flags.shared {
+			rerun += " --shared " + name
+		}
+		if flags.includeShared {
+			rerun += " --include-shared"
+		}
 
 		var dry applyResult
 		if err := client.Post(ctx, path, applyRequest{Version: "latest", DryRun: true, Project: project}, &dry); err != nil {
 			return result.Result{}, callFailed(err, "check the deploy to "+target.ID, request.Context.Endpoint)
 		}
-		if missing := missingValues(dry); len(missing) > 0 {
+		selected, withShared, err := selectChanges(dry, flags, rerun)
+		if err != nil {
+			return result.Result{}, err
+		}
+		if len(selected) == 0 {
+			names := sharedNames(dry)
+			recovery := "Nothing is pending for " + project + " on " + target.ID + "."
+			if len(names) > 0 {
+				recovery = "A resource created outside a project is shared. Run " + rerun +
+					" with --shared <name> to send one of them, or --include-shared to send all of them."
+			}
+			return result.Result{}, moduleProblem("iam.nothing_to_deploy",
+				"the project "+project+" has no pending change of its own for "+target.ID+
+					sharedClause(names), recovery)
+		}
+		if missing := missingValues(dry, selected); len(missing) > 0 {
 			return result.Result{}, moduleProblem("iam.values_missing",
 				"the environment "+target.ID+" needs values this deploy refers to and does not hold: "+
 					strings.Join(missing, "; "),
 				"Set each of them for "+target.ID+" in the console's environment values (this CLI does not set "+
-					"them), then run choreo iam environment deploy "+target.ID+" again.")
+					"them), then run "+rerun+" again.")
 		}
 		if flags.dryRun {
-			return applyReport(target, project, dry).With(NextField, "Next",
-				"Run choreo iam environment deploy "+target.ID+" without --dry-run to apply it."), nil
+			return applyReport(target, project, dry.Recorded, true, dry.Diff.ToVersion, selected).
+				With(NextField, "Next", "Apply it with "+rerun+"."), nil
 		}
 
+		apply := applyRequest{Version: "latest", Project: project}
+		if withShared {
+			for _, c := range selected {
+				apply.Selection = append(apply.Selection, c.Key)
+			}
+		}
 		var applied applyResult
-		if err := client.Post(ctx, path, applyRequest{Version: "latest", Project: project}, &applied); err != nil {
+		if err := client.Post(ctx, path, apply, &applied); err != nil {
 			return result.Result{}, callFailed(err, "deploy to "+target.ID, request.Context.Endpoint)
 		}
 		next := "Applications deployed here mint tokens at " + target.issuer() + "/oauth2/token: run choreo iam " +
@@ -258,51 +303,96 @@ func environmentsDeploy(command *cobra.Command, flags *environmentDeployFlags) m
 			next = "Another deploy was running; this one is applied when it finishes. " +
 				"choreo iam environment list shows what the environment runs."
 		}
-		return applyReport(target, project, applied).With(NextField, "Next", next), nil
+		return applyReport(target, project, applied.Recorded, false, applied.Diff.ToVersion, selected).
+			With(NextField, "Next", next), nil
 	}
 }
 
-func applyReport(target environment, project string, answer applyResult) result.Result {
-	scope := project
-	if scope == "" {
-		scope = "every pending change"
+// selectChanges is what this deploy sends: the project's pending changes, and
+// the shared ones the flags name. withShared says a selection must be sent,
+// because without one a project's apply leaves shared changes out.
+func selectChanges(dry applyResult, flags *environmentDeployFlags, rerun string) ([]change, bool, error) {
+	wanted := map[string]bool{}
+	for _, name := range flags.shared {
+		wanted[name] = false
 	}
-	summary := answer.Diff.Summary
+	var selected []change
+	withShared := false
+	for _, c := range dry.Diff.Changes {
+		switch {
+		case c.ofProject():
+			selected = append(selected, c)
+		case c.shared() && (flags.includeShared || hasKey(wanted, c.Name) || hasKey(wanted, c.Key)):
+			wanted[c.Name], wanted[c.Key] = true, true
+			selected = append(selected, c)
+			withShared = true
+		}
+	}
+	for _, name := range flags.shared {
+		if !wanted[name] {
+			return nil, false, deployUsageProblem("--shared " + name + " names no pending shared change" +
+				sharedClause(sharedNames(dry)) + "; run " + rerun + " --dry-run to see what is pending")
+		}
+	}
+	return selected, withShared, nil
+}
+
+func hasKey(set map[string]bool, key string) bool {
+	_, found := set[key]
+	return found
+}
+
+func sharedNames(answer applyResult) []string {
+	var names []string
+	for _, c := range answer.Diff.Changes {
+		if c.shared() {
+			names = append(names, c.Name)
+		}
+	}
+	return names
+}
+
+func sharedClause(names []string) string {
+	if len(names) == 0 {
+		return ""
+	}
+	return "; the pending shared changes are " + strings.Join(names, ", ")
+}
+
+func applyReport(target environment, project string, recorded, dryRun bool, version string, sent []change) result.Result {
+	names := make([]string, len(sent))
+	for i, c := range sent {
+		names[i] = c.ResourceType + " " + c.Name + " (" + c.Change + ")"
+	}
 	return result.New(ApplySchema).
 		With("environment", "Environment", target.ID).
-		With("scope", "Scope", scope).
-		With("dryRun", "Dry run", strconv.FormatBool(answer.DryRun)).
-		With("recorded", "Recorded", strconv.FormatBool(answer.Recorded)).
-		With("version", "Version", orDash(answer.Diff.ToVersion)).
-		With("changes", "Changes", "added "+strconv.Itoa(summary.Added)+", updated "+strconv.Itoa(summary.Updated)+
-			", deleted "+strconv.Itoa(summary.Deleted)+", unchanged "+strconv.Itoa(summary.Unchanged))
+		With("project", "Project", project).
+		With("dryRun", "Dry run", strconv.FormatBool(dryRun)).
+		With("recorded", "Recorded", strconv.FormatBool(recorded)).
+		With("version", "Version", orDash(version)).
+		With("changes", "Changes", strings.Join(names, "; "))
 }
 
-// missingValues states each value a dry run found missing, with where the
-// version refers to it when the answer says.
-func missingValues(answer applyResult) []string {
-	where := map[string]string{}
-	for _, reference := range answer.Missing.References {
-		place := strings.TrimSpace(reference.ResourceType + " " + reference.ResourceName)
-		if reference.Field != "" {
-			place += ", field " + reference.Field
-		}
-		if place != "" && where[reference.Name] == "" {
-			where[reference.Name] = place
-		}
+// missingValues states each value a dry run found missing for a change this
+// deploy sends, with where it is used. The control plane lists every value the
+// whole version lacks, other projects' included, so the rest are left out.
+func missingValues(answer applyResult, sent []change) []string {
+	ids := map[string]bool{}
+	for _, c := range sent {
+		ids[c.ID] = true
 	}
 	var missing []string
-	add := func(kind string, names []string) {
-		for _, name := range names {
-			entry := kind + " " + name
-			if place := where[name]; place != "" {
-				entry += " (used by " + place + ")"
-			}
-			missing = append(missing, entry)
+	for _, reference := range answer.Missing.References {
+		if !ids[reference.ResourceID] {
+			continue
 		}
+		entry := reference.Kind + " " + reference.Name + " (used by " + reference.ResourceType + " " +
+			reference.ResourceName
+		if reference.Field != "" {
+			entry += ", field " + reference.Field
+		}
+		missing = append(missing, entry+")")
 	}
-	add("variable", answer.Missing.Variables)
-	add("secret", answer.Missing.Secrets)
 	return missing
 }
 
@@ -314,6 +404,6 @@ func orDash(value string) string {
 }
 
 func deployUsageProblem(message string) error {
-	return usageProblemWith(message,
-		"Run choreo iam environment deploy [<id>] [--project <handle> | --include-shared] [--dry-run].")
+	return usageProblemWith(message, "Run choreo iam environment deploy [<id>] [--project <handle>] "+
+		"[--shared <name>]... [--include-shared] [--dry-run].")
 }

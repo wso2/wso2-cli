@@ -250,7 +250,7 @@ func commands() *cobratree.Tree {
 	environmentsListCommand.Flags().StringVar(&environmentListFlagsValue.project, "project", "",
 		"The project whose pipeline orders the environments. Defaults to the context's project.")
 	environmentsDeployCommand := &cobra.Command{
-		Use:     "deploy [<id>] [--project <handle> | --include-shared] [--dry-run]",
+		Use:     "deploy [<id>] [--project <handle>] [--shared <name>]... [--include-shared] [--dry-run]",
 		Short:   "Deploy the latest identity configuration to an environment.",
 		Example: "  choreo iam environment deploy development --project <handle>",
 	}
@@ -258,7 +258,9 @@ func commands() *cobratree.Tree {
 	environmentsDeployCommand.Flags().StringVar(&deployFlags.project, "project", "",
 		"The project whose changes to deploy. Defaults to the context's project.")
 	environmentsDeployCommand.Flags().BoolVar(&deployFlags.includeShared, "include-shared", false,
-		"Deploy every pending change of the organization, not one project's.")
+		"Also send every pending shared change, one created outside any project.")
+	environmentsDeployCommand.Flags().StringArrayVar(&deployFlags.shared, "shared", nil,
+		"Also send this pending shared change, by name; repeat for more.")
 	environmentsDeployCommand.Flags().BoolVar(&deployFlags.dryRun, "dry-run", false,
 		"Report what the deploy would change and apply nothing.")
 	environmentsCommand.AddCommand(environmentsListCommand, environmentsDeployCommand)
@@ -275,7 +277,7 @@ func commands() *cobratree.Tree {
 	cobratree.ResultFields(appsTokenCreateCommand, "app", "environment", "issuer", "resource", "expiresAt", "scope",
 		"token", NextField)
 	cobratree.ResultFields(environmentsListCommand, "count", "rows", NextField)
-	cobratree.ResultFields(environmentsDeployCommand, "environment", "scope", "dryRun", "recorded", "version",
+	cobratree.ResultFields(environmentsDeployCommand, "environment", "project", "dryRun", "recorded", "version",
 		"changes", NextField)
 	cobratree.ResultFields(resourceServersListCommand, "count", "rows", NextField)
 	cobratree.ResultFields(resourceServersCreateCommand, "id", "name", "identifier", "permissions", NextField)

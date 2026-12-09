@@ -32,6 +32,9 @@ const twoProjectUnits = `{"totalResults":2,"organizationUnits":[
 	{"id":"ou-shop","handle":"shop","name":"Shop"},
 	{"id":"ou-bank","handle":"bank","name":"Bank"}]}`
 
+const twoProjects = `{"projects":[{"id":"p-shop","name":"shop","handle":"shop"},
+	{"id":"p-bank","name":"bank","handle":"bank"}]}`
+
 const createdBackendApp = `{"id":"app-1","name":"hello-client","type":"m2m",
 	"inboundAuthConfig":[{"type":"oauth2","config":{"clientId":"cid-1","clientSecret":"s3cret"}}]}`
 
@@ -44,11 +47,11 @@ func runApps(server string, project string, command []string, arguments ...strin
 	})
 }
 
-func TestAppCreateMakesABackendClientInTheContextsProjectAndShowsItsSecretOnce(t *testing.T) {
+func TestAppCreateMakesABackendClientInTheContextsProjectByIdAndShowsItsSecretOnce(t *testing.T) {
 	var captured string
 	server := newRoutedStub(t, map[string]route{
-		"GET /organization-units": {body: twoProjectUnits},
-		"POST /applications":      {status: http.StatusCreated, body: createdBackendApp},
+		"GET /projects":      {body: twoProjects},
+		"POST /applications": {status: http.StatusCreated, body: createdBackendApp},
 	}, &captured)
 
 	outcome := runApps(server.URL, "shop", []string{"app", "create"}, "hello-client")
@@ -59,7 +62,7 @@ func TestAppCreateMakesABackendClientInTheContextsProjectAndShowsItsSecretOnce(t
 	if err := json.Unmarshal([]byte(captured), &sent); err != nil {
 		t.Fatal(err)
 	}
-	if sent["ouId"] != "ou-shop" || sent["type"] != "m2m" || sent["name"] != "hello-client" {
+	if sent["projectId"] != "p-shop" || sent["ouId"] != nil || sent["type"] != "m2m" || sent["name"] != "hello-client" {
 		t.Fatalf("the create body was %s", captured)
 	}
 	if !strings.Contains(captured, `"grantTypes":["client_credentials"]`) ||
@@ -75,8 +78,8 @@ func TestAppCreateMakesABackendClientInTheContextsProjectAndShowsItsSecretOnce(t
 
 func TestAppCreateWritesTheSecretToANewFileInsteadOfShowingIt(t *testing.T) {
 	server := newRoutedStub(t, map[string]route{
-		"GET /organization-units": {body: twoProjectUnits},
-		"POST /applications":      {status: http.StatusCreated, body: createdBackendApp},
+		"GET /projects":      {body: twoProjects},
+		"POST /applications": {status: http.StatusCreated, body: createdBackendApp},
 	}, nil)
 	file := filepath.Join(t.TempDir(), "secret")
 
@@ -100,8 +103,8 @@ func TestAppCreateWritesTheSecretToANewFileInsteadOfShowingIt(t *testing.T) {
 func TestAppCreateRefusesToOverwriteASecretFileAndCreatesNothing(t *testing.T) {
 	var captured string
 	server := newRoutedStub(t, map[string]route{
-		"GET /organization-units": {body: twoProjectUnits},
-		"POST /applications":      {status: http.StatusCreated, body: createdBackendApp},
+		"GET /projects":      {body: twoProjects},
+		"POST /applications": {status: http.StatusCreated, body: createdBackendApp},
 	}, &captured)
 	file := filepath.Join(t.TempDir(), "secret")
 	if err := os.WriteFile(file, []byte("keep"), 0o600); err != nil {
@@ -110,6 +113,26 @@ func TestAppCreateRefusesToOverwriteASecretFileAndCreatesNothing(t *testing.T) {
 	outcome := runApps(server.URL, "shop", []string{"app", "create"}, "hello-client", "--secret-file", file)
 	if outcome.Problem == nil || outcome.Problem.Code != "iam.invalid_argument" || captured != "" {
 		t.Fatalf("an existing secret file was not refused before creating: %+v, sent %q", outcome.Problem, captured)
+	}
+}
+
+func TestAppCreateWithAnOUAndNoProjectPlacesItInThatUnit(t *testing.T) {
+	var captured string
+	server := newRoutedStub(t, map[string]route{
+		"GET /organization-units": {body: twoProjectUnits},
+		"POST /applications":      {status: http.StatusCreated, body: createdBackendApp},
+	}, &captured)
+	outcome := runApps(server.URL, "", []string{"app", "create"}, "hello-client", "--ou", "bank")
+	if outcome.Problem != nil || !strings.Contains(captured, `"ouId":"ou-bank"`) || strings.Contains(captured, "projectId") {
+		t.Fatalf("problem %+v, sent %s", outcome.Problem, captured)
+	}
+}
+
+func TestAppCreateRefusesAProjectTheDeploymentDoesNotRecord(t *testing.T) {
+	server := newRoutedStub(t, map[string]route{"GET /projects": {body: twoProjects}}, nil)
+	outcome := runApps(server.URL, "", []string{"app", "create"}, "hello-client", "--project", "nope")
+	if outcome.Problem == nil || outcome.Problem.Code != "iam.invalid_argument" {
+		t.Fatalf("problem = %+v", outcome.Problem)
 	}
 }
 

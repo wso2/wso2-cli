@@ -24,6 +24,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/wso2/wso2-cli/modules/iam/internal/thunder"
 	"github.com/wso2/wso2-cli/sdk/module"
 	"github.com/wso2/wso2-cli/sdk/result"
 )
@@ -76,21 +77,26 @@ func appsCreate(command *cobra.Command, flags *appCreateFlags) module.Handler {
 		if err != nil {
 			return result.Result{}, err
 		}
-		// A project is a root organization unit named by the project's
-		// handle, so a project's application is created in that unit.
-		ou := flags.ou
-		if ou == "" {
-			ou = flags.project
+		project := flags.project
+		if project == "" && flags.ou == "" {
+			project = request.Context.Project
 		}
-		if ou == "" {
-			ou = request.Context.Project
-		}
-		ouID, err := resolveOrganizationUnitID(ctx, client, ou, request.Context.Endpoint)
-		if err != nil {
-			return result.Result{}, err
+		placement := map[string]any{}
+		if project != "" {
+			projectID, err := resolveProjectID(ctx, client, project, request.Context.Endpoint)
+			if err != nil {
+				return result.Result{}, err
+			}
+			placement["projectId"] = projectID
+		} else {
+			ouID, err := resolveOrganizationUnitID(ctx, client, flags.ou, request.Context.Endpoint)
+			if err != nil {
+				return result.Result{}, err
+			}
+			placement["ouId"] = ouID
 		}
 		body := map[string]any{
-			"name": name, "type": "m2m", "ouId": ouID,
+			"name": name, "type": "m2m",
 			"isRegistrationFlowEnabled": false, "isRecoveryFlowEnabled": false,
 			"inboundAuthConfig": []map[string]any{{
 				"type": "oauth2",
@@ -100,6 +106,9 @@ func appsCreate(command *cobra.Command, flags *appCreateFlags) module.Handler {
 					"publicClient":            false,
 				},
 			}},
+		}
+		for key, value := range placement {
+			body[key] = value
 		}
 		if flags.description != "" {
 			body["description"] = flags.description
@@ -144,4 +153,26 @@ func appsCreate(command *cobra.Command, flags *appCreateFlags) module.Handler {
 func appUsageProblem(message string) error {
 	return usageProblemWith(message,
 		"Run choreo iam app create <name> [--project <handle> | --ou <id-or-handle>] [--secret-file <file>].")
+}
+
+// resolveProjectID answers the id of a project named by handle, name or id.
+// On WSO2 Cloud an application belongs to a project by its projectId; the
+// project's organization unit is the identity provider's to choose.
+func resolveProjectID(ctx context.Context, client thunder.Client, project, endpoint string) (string, error) {
+	var listing struct {
+		Projects []struct {
+			ID     string `json:"id"`
+			Name   string `json:"name"`
+			Handle string `json:"handle"`
+		} `json:"projects"`
+	}
+	if err := client.Get(ctx, "/projects", &listing); err != nil {
+		return "", callFailed(err, "read the projects", endpoint)
+	}
+	for _, candidate := range listing.Projects {
+		if candidate.Handle == project || candidate.Name == project || candidate.ID == project {
+			return candidate.ID, nil
+		}
+	}
+	return "", appUsageProblem("the deployment records no project " + project)
 }
