@@ -97,7 +97,10 @@ func projectsList(ctx context.Context, request module.Request) (result.Result, e
 // rather than making a user run one listing per project to find an API.
 func apisList(command *cobra.Command, projectID *string) module.Handler {
 	return func(ctx context.Context, request module.Request) (result.Result, error) {
-		_ = command
+		if extra := command.Flags().Args(); len(extra) > 0 {
+			return result.Result{}, usageProblem("choreo apim api list takes no arguments, and was given "+
+				strconv.Itoa(len(extra)), "Run choreo apim api list [--project <id>].")
+		}
 		client, err := controlPlane(ctx, request, scopeProjectRead, scopeAPIRead)
 		if err != nil {
 			return result.Result{}, err

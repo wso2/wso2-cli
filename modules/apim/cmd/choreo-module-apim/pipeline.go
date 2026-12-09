@@ -289,7 +289,7 @@ func waitForPipeline(ctx context.Context, client platform.Client, request module
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-time.After(waitPollInterval):
+		case <-time.After(min(waitPollInterval, time.Until(deadline)+time.Millisecond)):
 		}
 	}
 }

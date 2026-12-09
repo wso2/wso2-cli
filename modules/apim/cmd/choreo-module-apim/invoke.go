@@ -207,7 +207,13 @@ func apisInvoke(command *cobra.Command, flags *apisInvokeFlags) module.Handler {
 				"Check that this machine can reach the gateway's endpoint, then retry.")
 		}
 		defer func() { _ = answer.Body.Close() }()
-		body, _ := io.ReadAll(io.LimitReader(answer.Body, invocationBodyLimit))
+		body, err := io.ReadAll(io.LimitReader(answer.Body, invocationBodyLimit))
+		if err != nil {
+			return result.Result{}, moduleProblem("apim.gateway_unreachable",
+				"the API at "+target+" answered "+strconv.Itoa(answer.StatusCode)+" but its body could not "+
+					"be read: "+err.Error(),
+				"Retry; if it keeps failing, check the gateway's logs for the call.")
+		}
 
 		return result.New(InvocationSchema).
 			With("apiId", "API", apiID).
@@ -228,7 +234,7 @@ func readableBody(body []byte) string {
 		return string(body)
 	}
 	var indented bytes.Buffer
-	if err := json.Indent(&indented, body, "", "  "); err != nil {
+	if err := json.Indent(&indented, body, "", "  "); err != nil || indented.Len() > invocationBodyLimit {
 		return string(body)
 	}
 	return indented.String()

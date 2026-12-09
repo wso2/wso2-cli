@@ -18,6 +18,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -102,18 +103,32 @@ func gateway(ctx context.Context, request module.Request) (platform.Client, erro
 // callFailed states a refused call in terms an administrator can act on,
 // keeping the deployment's own words rather than inventing a second account.
 func callFailed(err error, attempted, endpoint string) error {
+	if unreadableAnswer(err) {
+		return problem.New(problem.CategoryProductService, "apim.unexpected_answer",
+			"the API Platform at "+endpoint+" answered the call to "+attempted+" in a form this module "+
+				"cannot read: "+err.Error()).
+			WithRecovery("Check that the context points at an API Platform this module supports, then retry.")
+	}
 	var refusal platform.Failure
 	if !errors.As(err, &refusal) {
-		return moduleProblem("apim.deployment_unreachable",
-			"the shell could not reach the API Platform at "+endpoint+" to "+attempted,
-			"Check that this machine can reach that URL, then retry.")
+		return problem.New(problem.CategoryUnreachable, "apim.deployment_unreachable",
+			"the shell could not reach the API Platform at "+endpoint+" to "+attempted).
+			WithRecovery("Check that this machine can reach that URL, then retry.")
 	}
 	if refusal.Status == 401 || refusal.Status == 403 {
 		return notAuthorized(refusal, attempted)
 	}
-	return moduleProblem("apim.call_failed",
-		"the deployment would not "+attempted+": "+refusalMessage(refusal),
-		"Check the deployment's own logs for the refusal, then retry.")
+	return problem.New(problem.CategoryProductService, "apim.call_failed",
+		"the deployment would not "+attempted+": "+refusalMessage(refusal)).
+		WithRecovery("Check the deployment's own logs for the refusal, then retry.")
+}
+
+// unreadableAnswer says the call was answered, but not in JSON of the shape
+// expected: not a connection failure, whatever else it is.
+func unreadableAnswer(err error) bool {
+	var syntax *json.SyntaxError
+	var shape *json.UnmarshalTypeError
+	return errors.As(err, &syntax) || errors.As(err, &shape)
 }
 
 // notAuthorized explains a 401 or 403. A token that names permissions, as

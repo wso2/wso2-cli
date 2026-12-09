@@ -112,7 +112,8 @@ func apisUndeploy(command *cobra.Command, flags *apisUndeployFlags) module.Handl
 		if err != nil {
 			return result.Result{}, err
 		}
-		client, err := controlPlane(ctx, request, scopeAPIDeploymentRead, scopeAPIDeploymentUndeploy)
+		client, err := controlPlane(ctx, request, scopeAPIRead, scopeDeploymentRead, scopeAPIDeploymentRead,
+			scopeAPIDeploymentUndeploy)
 		if err != nil {
 			return result.Result{}, err
 		}
@@ -151,7 +152,8 @@ func apisDelete(command *cobra.Command, flags *removalFlags) module.Handler {
 		if err := flags.confirmed(ctx, request, "the API "+apiID+" and every deployment of it"); err != nil {
 			return result.Result{}, err
 		}
-		client, err := controlPlane(ctx, request, scopeAPIDeploymentRead, scopeAPIDeploymentUndeploy, scopeAPIDelete)
+		client, err := controlPlane(ctx, request, scopeAPIRead, scopeDeploymentRead, scopeAPIDeploymentRead,
+			scopeAPIDeploymentUndeploy, scopeAPIDelete)
 		if err != nil {
 			return result.Result{}, err
 		}

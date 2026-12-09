@@ -17,8 +17,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"sort"
@@ -155,10 +158,17 @@ func apisCreate(command *cobra.Command, flags *apisCreateFlags) module.Handler {
 // unmapped are the fields platform-api actually requires checked.
 func createRESTAPIRequest(raw []byte, project string) (map[string]any, error) {
 	var doc map[string]any
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
+	decoder := yaml.NewDecoder(bytes.NewReader(raw))
+	if err := decoder.Decode(&doc); err != nil {
 		return nil, usageProblem(
 			"the file is not valid YAML: "+err.Error(),
 			"Fix the file and try again.")
+	}
+	var another any
+	if err := decoder.Decode(&another); !errors.Is(err, io.EOF) {
+		return nil, usageProblem(
+			"the file holds more than one YAML document, and this command creates one API from one",
+			"Split the file, one API per file, and create each.")
 	}
 	apiVersion, _ := doc["apiVersion"].(string)
 	kind, _ := doc["kind"].(string)
@@ -329,7 +339,7 @@ func requiredUpstream(spec map[string]any) (map[string]any, error) {
 			"spec.upstream has no main",
 			"Set spec.upstream.main.url (or spec.upstream.main.ref) in the file.")
 	}
-	if _, ok := mainRaw.(map[string]any); !ok {
+	if main, ok := mainRaw.(map[string]any); !ok || (!nonEmptyString(main["url"]) && !nonEmptyString(main["ref"])) {
 		return nil, usageProblem(
 			"spec.upstream.main must be a map with url or ref",
 			"Set spec.upstream.main.url (or spec.upstream.main.ref) in the file, for example "+
@@ -564,4 +574,9 @@ func deployToGateway(ctx context.Context, client platform.Client, request module
 		With("status", "Status", created.Status).
 		With(NextField, "Next",
 			"Run choreo apim gateway api list to see it once the gateway has deployed it."), nil
+}
+
+func nonEmptyString(value any) bool {
+	text, ok := value.(string)
+	return ok && text != ""
 }

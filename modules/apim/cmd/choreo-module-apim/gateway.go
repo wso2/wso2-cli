@@ -132,6 +132,13 @@ func gatewayRegister(command *cobra.Command, flags *gatewayRegisterFlags) module
 		}
 		var created registeredGateway
 		if err := client.Post(ctx, controlPlanePath+"/gateways", body, &created); err != nil {
+			if unreadableAnswer(err) {
+				return result.Result{}, problem.New(problem.CategoryProductService, "apim.unexpected_answer",
+					"the control plane accepted the gateway "+handle+" but answered in a form this module "+
+						"cannot read, so no token was minted: "+err.Error()).
+					WithRecovery("Run choreo apim gateway list to check it is registered, then choreo apim " +
+						"gateway token create " + handle + " to mint its token.")
+			}
 			return result.Result{}, callFailed(err, "register the gateway", request.Context.Endpoint)
 		}
 		if created.ID == "" {
