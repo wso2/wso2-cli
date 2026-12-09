@@ -330,6 +330,10 @@ func environmentsDeploy(command *cobra.Command, flags *environmentDeployFlags) m
 		}
 		next := "Applications deployed here mint tokens at " + target.issuer() + "/oauth2/token: run choreo iam " +
 			"app token create <app> --resource <identifier> --client-secret-file <file>."
+		if onlyDeletions(selected) {
+			next = "The deletions are deployed to " + target.ID + "; once every environment has them, " +
+				"choreo project delete " + project + " can remove the project."
+		}
 		if applied.Queued {
 			next = "Another deploy was running; this one is applied when it finishes. " +
 				"choreo iam environment list shows what the environment runs."
@@ -373,6 +377,15 @@ func absentShared(dry applyResult, names []string) []string {
 		}
 	}
 	return absent
+}
+
+func onlyDeletions(sent []change) bool {
+	for _, c := range sent {
+		if c.Change != "deleted" {
+			return false
+		}
+	}
+	return len(sent) > 0
 }
 
 // selectChanges is what this deploy sends: the project's pending changes, and

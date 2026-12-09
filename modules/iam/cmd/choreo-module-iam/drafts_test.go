@@ -211,3 +211,16 @@ func TestEnvironmentDeployExplainsAResourceDeployedUnderAnotherProject(t *testin
 		t.Fatalf("problem %+v", outcome.Problem)
 	}
 }
+
+func TestEnvironmentDeployOfOnlyDeletionsPointsAtTheProjectNotAToken(t *testing.T) {
+	draft := newLaggingDraft(t, 0, "", appChange("deleted")+","+sharedRS)
+	outcome := runApps(draft.URL, "shop", []string{"environment", "deploy"}, "--shared", "hello-api")
+	if outcome.Err != nil || outcome.Problem != nil {
+		t.Fatalf("deploy failed: err=%v problem=%v", outcome.Err, outcome.Problem)
+	}
+	out := renderFields(outcome)
+	if strings.Contains(out, "app token create") || !strings.Contains(out, "choreo project delete shop") {
+		t.Fatalf("the result was\n%s", out)
+	}
+	assertEndsWithNext(t, outcome)
+}
