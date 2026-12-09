@@ -105,8 +105,8 @@ type gatewayRecord struct {
 func apisToken(command *cobra.Command, flags *apisTokenFlags) module.Handler {
 	return func(ctx context.Context, request module.Request) (result.Result, error) {
 		apiID, err := exactlyOneArgument(command.Flags().Args(),
-			"choreo apim api get-token needs the id of the API to mint a token for",
-			"Run choreo apim api get-token <api-id>. choreo apim api list --project <id> shows the ids.")
+			"choreo apim api token create needs the id of the API to mint a token for",
+			"Run choreo apim api token create <api-id>. choreo apim api list --project <id> shows the ids.")
 		if err != nil {
 			return result.Result{}, err
 		}

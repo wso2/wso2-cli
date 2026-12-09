@@ -88,7 +88,7 @@ func newFakePlatform(t *testing.T) *fakePlatform {
 
 func (p *fakePlatform) run(command string, arguments ...string) testkit.Outcome {
 	return testkit.Run(context.Background(), moduleOptions(), commands().Commands(), testkit.Invocation{
-		Command:   []string{"api", command},
+		Command:   append([]string{"api"}, strings.Fields(command)...),
 		Arguments: arguments,
 		Context:   module.Context{Name: "c1", Endpoint: p.server.URL},
 		Access:    &testkit.Access{Token: "control-plane-token"},
@@ -107,7 +107,7 @@ func mustSucceed(t *testing.T, outcome testkit.Outcome) {
 
 func TestApisTokenAsksForAccessBoundToTheAudienceTheApiDeclares(t *testing.T) {
 	platform := newFakePlatform(t)
-	outcome := platform.run("get-token", "hello-api-v1")
+	outcome := platform.run("token create", "hello-api-v1")
 	mustSucceed(t, outcome)
 	if len(outcome.AccessRequests) != 2 {
 		t.Fatalf("the module asked for access %d times, want 2: %+v", len(outcome.AccessRequests), outcome.AccessRequests)
@@ -129,7 +129,7 @@ func TestApisTokenAsksForAccessBoundToTheAudienceTheApiDeclares(t *testing.T) {
 func TestApisTokenRefusesAnApiThatDeclaresNoAudience(t *testing.T) {
 	platform := newFakePlatform(t)
 	platform.policies = `[]`
-	outcome := platform.run("get-token", "hello-api-v1")
+	outcome := platform.run("token create", "hello-api-v1")
 	if outcome.Problem == nil || outcome.Problem.Code != "apim.no_audience" {
 		t.Fatalf("problem = %+v, want apim.no_audience", outcome.Problem)
 	}
@@ -312,9 +312,9 @@ func TestApisTokenOnAContextThatCannotExchangePointsAtAnApplicationToken(t *test
 	// comes from an application of the environment's identity provider.
 	platform := newFakePlatform(t)
 	denied := problem.New(problem.CategoryAuthPolicy, "auth.invocation_unavailable", "cannot exchange")
-	for _, command := range []string{"get-token", "invoke"} {
+	for _, command := range []string{"token create", "invoke"} {
 		outcome := testkit.Run(context.Background(), moduleOptions(), commands().Commands(), testkit.Invocation{
-			Command:        []string{"api", command},
+			Command:        append([]string{"api"}, strings.Fields(command)...),
 			Arguments:      []string{"hello-api-v1"},
 			Context:        module.Context{Name: "c1", Endpoint: platform.server.URL},
 			Access:         &testkit.Access{Token: "control-plane-token"},

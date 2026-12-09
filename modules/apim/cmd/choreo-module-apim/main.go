@@ -260,13 +260,19 @@ func commands() *cobratree.Tree {
 		"A file holding the bearer token to send, instead of one minted from the login.")
 	apisCommand.AddCommand(apisInvokeCommand)
 
+	apisTokenGroup := &cobra.Command{
+		Use:     "token",
+		Short:   "Mint tokens bound to a deployed API.",
+		Example: "  choreo apim api token create <api-id>",
+	}
 	apisTokenCommand := &cobra.Command{
-		Use:     "get-token <api-id>",
+		Use:     "create <api-id>",
 		Short:   "Mint a short-lived token bound to a deployed API, for calling it by hand.",
-		Example: "  choreo apim api get-token <api-id>",
+		Example: "  choreo apim api token create <api-id>",
 	}
 	tokenFlags := &apisTokenFlags{}
-	apisCommand.AddCommand(apisTokenCommand)
+	apisTokenGroup.AddCommand(apisTokenCommand)
+	apisCommand.AddCommand(apisTokenGroup)
 
 	gatewayCommand := &cobra.Command{
 		Use:   "gateway",

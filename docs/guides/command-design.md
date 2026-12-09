@@ -129,7 +129,7 @@ product command line and never forwards them.
 
 A module sees only the `CHOREO_<NAMESPACE>_*` variables of its own namespace,
 so a secret a command needs reaches it by variable name. A token a command
-returns on purpose, such as `apim api get-token` or `apim gateway register`,
+returns on purpose, such as `apim api token create` or `apim gateway register`,
 is shown once, with a note on standard error, and is written nowhere.
 
 ### 7. Destructive commands ask, and `--yes` answers in advance
