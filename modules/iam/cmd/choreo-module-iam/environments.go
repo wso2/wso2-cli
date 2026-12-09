@@ -19,10 +19,14 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
+	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -264,8 +268,9 @@ func environmentsDeploy(command *cobra.Command, flags *environmentDeployFlags) m
 			rerun += " --with-dependencies"
 		}
 
-		var dry applyResult
-		if err := client.Post(ctx, path, applyRequest{Version: "latest", DryRun: true, Project: project}, &dry); err != nil {
+		probe := &draftProbe{client: client, project: project, path: path}
+		dry, err := awaitSharedChanges(ctx, probe, flags.shared)
+		if err != nil {
 			return result.Result{}, callFailed(err, "check the deploy to "+target.ID, request.Context.Endpoint)
 		}
 		selected, withShared, err := selectChanges(dry, flags, rerun)
@@ -313,6 +318,14 @@ func environmentsDeploy(command *cobra.Command, flags *environmentDeployFlags) m
 					"the environment "+target.ID+" lacks something this deploy needs: "+refused.Message,
 					"Run "+rerun+" --with-dependencies to send what it needs as well, after checking it with --dry-run.")
 			}
+			if errors.As(err, &refused) && refused.Code == "GTW-1039" {
+				return result.Result{}, moduleProblem("iam.owned_by_another_project",
+					"the environment "+target.ID+" holds a resource this deploy sends under another project: "+
+						refused.Message,
+					"It was deployed from a project that was deleted, or that still owns it. Deploy its deletion "+
+						"from that project, or ask an organization admin to remove it if the project is gone; "+
+						"deploy a project's IAM deletions before deleting the project.")
+			}
 			return result.Result{}, callFailed(err, "deploy to "+target.ID, request.Context.Endpoint)
 		}
 		next := "Applications deployed here mint tokens at " + target.issuer() + "/oauth2/token: run choreo iam " +
@@ -324,6 +337,42 @@ func environmentsDeploy(command *cobra.Command, flags *environmentDeployFlags) m
 		return applyReport(target, project, applied.Recorded, false, applied.Diff.ToVersion, selected).
 			With(NextField, "Next", next), nil
 	}
+}
+
+// awaitSharedChanges dry-runs the deploy, again while a shared change --shared
+// names is not in the draft yet, since a resource deleted moments ago only
+// shows there a few seconds later.
+func awaitSharedChanges(ctx context.Context, probe *draftProbe, names []string) (applyResult, error) {
+	for read := 1; ; read++ {
+		dry, err := probe.dryRun(ctx)
+		if err != nil {
+			return dry, err
+		}
+		missing := absentShared(dry, names)
+		if len(missing) == 0 || read == draftPolls {
+			return dry, nil
+		}
+		if read == 1 {
+			fmt.Fprintln(os.Stderr, "Waiting for the IAM draft to show "+strings.Join(missing, ", ")+"...")
+		}
+		select {
+		case <-ctx.Done():
+			return dry, ctx.Err()
+		case <-time.After(draftPollInterval):
+		}
+	}
+}
+
+func absentShared(dry applyResult, names []string) []string {
+	var absent []string
+	for _, name := range names {
+		if !slices.ContainsFunc(dry.Diff.Changes, func(c change) bool {
+			return c.shared() && (c.Name == name || c.Key == name)
+		}) {
+			absent = append(absent, name)
+		}
+	}
+	return absent
 }
 
 // selectChanges is what this deploy sends: the project's pending changes, and
@@ -388,7 +437,7 @@ func applyReport(target environment, project string, recorded, dryRun bool, vers
 		With("dryRun", "Dry run", strconv.FormatBool(dryRun)).
 		With("recorded", "Recorded", strconv.FormatBool(recorded)).
 		With("version", "Version", orDash(version)).
-		With("changes", "Changes", strings.Join(names, "; "))
+		With("changes", "Changes sent", strings.Join(names, "; "))
 }
 
 // missingValues states each value a dry run found missing for a change this

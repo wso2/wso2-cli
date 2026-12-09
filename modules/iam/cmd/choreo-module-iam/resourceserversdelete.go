@@ -93,6 +93,11 @@ func resourceServersDelete(command *cobra.Command, flags *resourceServerDeleteFl
 				"Run choreo iam resource-server list to see what it records.")
 		}
 
+		probe := newDraftProbe(ctx, client, request.Context.Project, request.Context.Endpoint)
+		before, err := probe.state(ctx, found.ID)
+		if err != nil {
+			probe = nil
+		}
 		base := "/resource-servers/" + url.PathEscape(found.ID)
 		var resources resourceServerResources
 		if err := client.Get(ctx, base+"/resources", &resources); err != nil {
@@ -106,6 +111,7 @@ func resourceServersDelete(command *cobra.Command, flags *resourceServerDeleteFl
 		if err := client.Delete(ctx, base); err != nil {
 			return result.Result{}, callFailed(err, "delete the resource server", request.Context.Endpoint)
 		}
+		probe.await(ctx, found.ID, "the deletion of "+found.Identifier, removedFrom(before))
 		return result.New(ResourceServerRemovalSchema).
 			With("id", "Deleted", found.ID).
 			With("name", "Name", found.Name).

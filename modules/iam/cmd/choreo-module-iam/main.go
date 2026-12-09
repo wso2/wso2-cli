@@ -185,7 +185,7 @@ func commands() *cobratree.Tree {
 
 	appsCommand := &cobra.Command{
 		Use:   "app",
-		Short: "Read and create the applications this deployment registers, and mint their tokens.",
+		Short: "Read, create and delete the applications this deployment registers, and mint their tokens.",
 		Example: "  choreo iam app list\n" +
 			"  choreo iam app create <name> --secret-file <file>",
 	}
@@ -207,6 +207,16 @@ func commands() *cobratree.Tree {
 		"The organization unit that owns it, by id or handle, in place of --project.")
 	appsCreateCommand.Flags().StringVar(&appFlags.secretFile, "secret-file", "",
 		"Write the client secret to this new file (mode 0600) instead of showing it.")
+	appsDeleteCommand := &cobra.Command{
+		Use:     "delete <app> [--project <handle>] [--yes]",
+		Short:   "Delete an application, asking first; choreo iam app list shows the applications.",
+		Example: "  choreo iam app delete <app> --project <handle>",
+	}
+	var appDeleteFlagsValue appDeleteFlags
+	appsDeleteCommand.Flags().StringVar(&appDeleteFlagsValue.project, "project", "",
+		"The project whose IAM draft to watch for the deletion. Defaults to the context's project.")
+	appsDeleteCommand.Flags().BoolVar(&appDeleteFlagsValue.yes, "yes", false,
+		"Delete without asking for confirmation.")
 	appsTokenCommand := &cobra.Command{
 		Use:     "token",
 		Short:   "Mint access tokens for an application.",
@@ -233,7 +243,7 @@ func commands() *cobratree.Tree {
 		}
 	}
 	appsTokenCommand.AddCommand(appsTokenCreateCommand)
-	appsCommand.AddCommand(appsListCommand, appsCreateCommand, appsTokenCommand)
+	appsCommand.AddCommand(appsListCommand, appsCreateCommand, appsDeleteCommand, appsTokenCommand)
 
 	environmentsCommand := &cobra.Command{
 		Use:   "environment",
@@ -276,6 +286,7 @@ func commands() *cobratree.Tree {
 	cobratree.ResultFields(usersListCommand, "count", "rows", NextField)
 	cobratree.ResultFields(appsListCommand, "count", "rows", NextField)
 	cobratree.ResultFields(appsCreateCommand, "id", "name", "type", "clientId", "clientSecret", "secretFile", NextField)
+	cobratree.ResultFields(appsDeleteCommand, "id", "name", "clientId", NextField)
 	cobratree.ResultFields(appsTokenCreateCommand, "app", "environment", "issuer", "resource", "expiresAt", "scope",
 		"token", NextField)
 	cobratree.ResultFields(environmentsListCommand, "count", "rows", NextField)
@@ -289,6 +300,7 @@ func commands() *cobratree.Tree {
 		Handle(usersListCommand, usersList).
 		Handle(appsListCommand, appsList).
 		Handle(appsCreateCommand, appsCreate(appsCreateCommand, &appFlags)).
+		Handle(appsDeleteCommand, appsDelete(appsDeleteCommand, &appDeleteFlagsValue)).
 		Handle(appsTokenCreateCommand, appsToken(appsTokenCreateCommand, &tokenFlags)).
 		Handle(environmentsListCommand, environmentsList(&environmentListFlagsValue)).
 		Handle(environmentsDeployCommand, environmentsDeploy(environmentsDeployCommand, &deployFlags)).

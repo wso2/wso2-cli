@@ -110,6 +110,8 @@ func appsCreate(command *cobra.Command, flags *appCreateFlags) module.Handler {
 		if err := client.Post(ctx, "/applications", body, &created); err != nil {
 			return result.Result{}, callFailed(err, "create the application", request.Context.Endpoint)
 		}
+		newDraftProbe(ctx, client, project, request.Context.Endpoint).
+			await(ctx, created.ID, "the application "+name, shown)
 		clientID, secret := "", ""
 		if len(created.InboundAuthConfig) > 0 {
 			clientID = created.InboundAuthConfig[0].Config.ClientID

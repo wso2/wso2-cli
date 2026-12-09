@@ -1,0 +1,213 @@
+// Copyright (c) 2026, WSO2 LLC. (https://www.wso2.com).
+//
+// WSO2 LLC. licenses this file to you under the Apache License,
+// Version 2.0 (the "License"); you may not use this file except
+// in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+package main
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/wso2/wso2-cli/sdk/module"
+	"github.com/wso2/wso2-cli/sdk/testkit"
+)
+
+// laggingDraft answers as WSO2 Cloud does while an IAM write has not reached
+// the configuration draft: the first dry runs show before, later ones after.
+type laggingDraft struct {
+	*httptest.Server
+	calls   []string
+	lag     int
+	before  string
+	after   string
+	dryRuns int
+}
+
+func newLaggingDraft(t *testing.T, lag int, before, after string) *laggingDraft {
+	t.Helper()
+	draft := &laggingDraft{lag: lag, before: before, after: after}
+	draft.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		draft.calls = append(draft.calls, r.Method+" "+r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/projects":
+			_, _ = w.Write([]byte(twoProjects))
+		case r.Method == http.MethodGet && r.URL.Path == "/environments":
+			_, _ = w.Write([]byte(twoEnvironments))
+		case r.Method == http.MethodGet && r.URL.Path == "/applications":
+			_, _ = w.Write([]byte(`{"totalResults":1,"applications":[
+				{"id":"app-1","name":"hello-client","clientId":"cid-1","type":"m2m"}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/resource-servers":
+			_, _ = w.Write([]byte(twoResourceServers))
+		case r.Method == http.MethodGet && r.URL.Path == "/resource-servers/rs-2/resources":
+			_, _ = w.Write([]byte(`{"resources":[]}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/applications":
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(createdBackendApp))
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/apply"):
+			if !strings.Contains(string(body), `"dryRun":true`) {
+				_, _ = w.Write([]byte(`{"recorded":true}`))
+				return
+			}
+			draft.dryRuns++
+			changes := draft.before
+			if draft.dryRuns > draft.lag {
+				changes = draft.after
+			}
+			_, _ = w.Write([]byte(`{"dryRun":true,"diff":{"changes":[` + changes + `]}}`))
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	t.Cleanup(draft.Close)
+	return draft
+}
+
+func (d *laggingDraft) count(call string) int {
+	n := 0
+	for _, c := range d.calls {
+		if c == call {
+			n++
+		}
+	}
+	return n
+}
+
+const draftApp = `{"key":"application/app-1","id":"app-1","name":"hello-client","resourceType":"application",` +
+	`"change":"%s","section":"project"}`
+
+func appChange(change string) string { return strings.Replace(draftApp, "%s", change, 1) }
+
+func TestAppCreateWaitsUntilTheDraftShowsTheApplication(t *testing.T) {
+	draft := newLaggingDraft(t, 2, "", appChange("added"))
+	outcome := runApps(draft.URL, "shop", []string{"app", "create"}, "hello-client")
+	if outcome.Err != nil || outcome.Problem != nil {
+		t.Fatalf("app create failed: err=%v problem=%v", outcome.Err, outcome.Problem)
+	}
+	if draft.dryRuns != 3 {
+		t.Fatalf("the draft was read %d times, want 3: %v", draft.dryRuns, draft.calls)
+	}
+}
+
+func TestAppCreateStopsWaitingAfterTheLastReadAndStillSucceeds(t *testing.T) {
+	draft := newLaggingDraft(t, 100, "", appChange("added"))
+	outcome := runApps(draft.URL, "shop", []string{"app", "create"}, "hello-client")
+	if outcome.Err != nil || outcome.Problem != nil {
+		t.Fatalf("app create failed: err=%v problem=%v", outcome.Err, outcome.Problem)
+	}
+	if draft.dryRuns != draftPolls {
+		t.Fatalf("the draft was read %d times, want %d", draft.dryRuns, draftPolls)
+	}
+}
+
+func TestAppCreateInAnOUWatchesNoDraft(t *testing.T) {
+	draft := newLaggingDraft(t, 0, "", appChange("added"))
+	runApps(draft.URL, "", []string{"app", "create"}, "hello-client", "--ou", "ou-shop")
+	if draft.dryRuns != 0 {
+		t.Fatalf("an app outside a project dry-ran a project's deploy: %v", draft.calls)
+	}
+}
+
+func deleteApp(t *testing.T, draft *laggingDraft, confirm *testkit.Confirmation, arguments ...string) testkit.Outcome {
+	t.Helper()
+	return testkit.Run(context.Background(), moduleOptions(), commands().Commands(), testkit.Invocation{
+		Command:   []string{"app", "delete"},
+		Arguments: arguments,
+		Context:   module.Context{Name: "c1", Endpoint: draft.URL},
+		Access:    &testkit.Access{Token: "brokered-token"},
+		Confirm:   confirm,
+	})
+}
+
+func TestAppDeleteByClientIDDeletesItAndWaitsForTheDraftToShowTheDeletion(t *testing.T) {
+	// A deployed application is unchanged in the draft until its deletion shows.
+	draft := newLaggingDraft(t, 2, appChange("unchanged"), appChange("deleted"))
+	outcome := deleteApp(t, draft, &testkit.Confirmation{}, "cid-1", "--project", "shop")
+	if outcome.Err != nil || outcome.Problem != nil {
+		t.Fatalf("app delete failed: err=%v problem=%v", outcome.Err, outcome.Problem)
+	}
+	if draft.count("DELETE /applications/app-1") != 1 || draft.dryRuns != 3 {
+		t.Fatalf("calls were %v", draft.calls)
+	}
+	out := renderFields(outcome)
+	if !strings.Contains(out, "id=app-1") || !strings.Contains(out, "--project shop before deleting the project") {
+		t.Fatalf("the result was\n%s", out)
+	}
+	assertEndsWithNext(t, outcome)
+}
+
+func TestAppDeleteOfAnUndeployedAppWaitsForItToDropOutOfTheDraft(t *testing.T) {
+	draft := newLaggingDraft(t, 2, appChange("added"), "")
+	outcome := deleteApp(t, draft, &testkit.Confirmation{}, "hello-client", "--project", "shop", "--yes")
+	if outcome.Err != nil || outcome.Problem != nil || draft.dryRuns != 3 {
+		t.Fatalf("problem %+v after %v", outcome.Problem, draft.calls)
+	}
+}
+
+func TestAppDeleteAsksFirstAndDeletesNothingOnANo(t *testing.T) {
+	draft := newLaggingDraft(t, 0, "", "")
+	outcome := deleteApp(t, draft, &testkit.Confirmation{Refuse: &testkit.Declined}, "hello-client")
+	if outcome.Problem == nil || draft.count("DELETE /applications/app-1") != 0 || len(draft.calls) != 0 {
+		t.Fatalf("problem %+v after %v", outcome.Problem, draft.calls)
+	}
+}
+
+func TestAppDeleteOfAnUnknownAppIsNotFound(t *testing.T) {
+	draft := newLaggingDraft(t, 0, "", "")
+	outcome := deleteApp(t, draft, nil, "nobody", "--yes")
+	if outcome.Problem == nil || outcome.Problem.Code != "iam.not_found" || draft.count("DELETE /applications/app-1") != 0 {
+		t.Fatalf("problem %+v after %v", outcome.Problem, draft.calls)
+	}
+}
+
+const sharedRS = `{"key":"resource_server/rs-2","id":"rs-2","name":"hello-api","resourceType":"resource_server",` +
+	`"change":"deleted","section":"shared"}`
+
+func TestResourceServerDeleteWaitsForTheDraftOfTheContextsProject(t *testing.T) {
+	draft := newLaggingDraft(t, 2, "", sharedRS)
+	outcome := runApps(draft.URL, "shop", []string{"resource-server", "delete"}, "rs-2", "--yes")
+	if outcome.Err != nil || outcome.Problem != nil || draft.count("DELETE /resource-servers/rs-2") != 1 ||
+		draft.dryRuns != 3 {
+		t.Fatalf("problem %+v after %v", outcome.Problem, draft.calls)
+	}
+}
+
+func TestEnvironmentDeployWaitsForASharedChangeItNamesToReachTheDraft(t *testing.T) {
+	draft := newLaggingDraft(t, 2, appChange("deleted"), appChange("deleted")+","+sharedRS)
+	outcome := runApps(draft.URL, "shop", []string{"environment", "deploy"}, "--shared", "hello-api")
+	if outcome.Err != nil || outcome.Problem != nil {
+		t.Fatalf("deploy failed: err=%v problem=%v after %v", outcome.Err, outcome.Problem, draft.calls)
+	}
+	if draft.dryRuns != 3 || !strings.Contains(renderFields(outcome), "resource_server hello-api (deleted)") {
+		t.Fatalf("the draft was read %d times; result\n%s", draft.dryRuns, renderFields(outcome))
+	}
+}
+
+func TestEnvironmentDeployExplainsAResourceDeployedUnderAnotherProject(t *testing.T) {
+	stub := newOrgMgtStub(t, twoEnvironments)
+	stub.applied = `{"code":"GTW-1039","message":{"defaultValue":"application hello-client belongs to another project"}}`
+	stub.Config.Handler = wrapRealApply(stub.Config.Handler, http.StatusConflict)
+	outcome := runApps(stub.URL, "shop", []string{"environment", "deploy"})
+	if outcome.Problem == nil || outcome.Problem.Code != "iam.owned_by_another_project" ||
+		!strings.Contains(outcome.Problem.Message, "belongs to another project") ||
+		!strings.Contains(outcome.Problem.Recovery, "before deleting the project") {
+		t.Fatalf("problem %+v", outcome.Problem)
+	}
+}

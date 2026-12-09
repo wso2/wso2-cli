@@ -24,6 +24,11 @@ import (
 	"testing"
 )
 
+func init() {
+	draftPollInterval = 0
+	draftPolls = 3
+}
+
 // orgMgtStub answers the environments and their apply as WSO2 Cloud's
 // organization management service does, recording each call with its body.
 type orgMgtStub struct {
@@ -166,7 +171,7 @@ func TestEnvironmentDeployRefusesASharedNameThatIsNotPending(t *testing.T) {
 	stub := newOrgMgtStub(t, twoEnvironments)
 	outcome := runApps(stub.URL, "shop", []string{"environment", "deploy"}, "--shared", "theirs")
 	if outcome.Problem == nil || outcome.Problem.Code != "iam.invalid_argument" ||
-		!strings.Contains(outcome.Problem.Message, "shared-api") || len(stub.calls) != 2 {
+		!strings.Contains(outcome.Problem.Message, "shared-api") || len(stub.calls) != 1+draftPolls {
 		t.Fatalf("problem %+v after %v", outcome.Problem, stub.calls)
 	}
 }
