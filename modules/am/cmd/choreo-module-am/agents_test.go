@@ -237,7 +237,16 @@ func TestAgentCreateRefusalsAskNothingOfTheProduct(t *testing.T) {
 		{"malformed env var", []string{"--env-var", "NOT A PAIR"}, "am.invalid_env_var"},
 		{"env var key", []string{"--env-var", "1BAD=hidden-value"}, "am.invalid_env_var"},
 		{"unknown interface", []string{"--interface", "grpc"}, "am.invalid_argument"},
-		{"custom without a port", []string{"--interface", "custom"}, "am.invalid_argument"},
+		{"custom without a port", []string{"--interface", "custom", "--openapi-path", "/openapi.yaml"},
+			"am.invalid_argument"},
+		{"custom without an OpenAPI path", []string{"--interface", "custom", "--port", "8000"}, "am.invalid_argument"},
+		{"OpenAPI path for chat", []string{"--openapi-path", "/openapi.yaml"}, "am.invalid_argument"},
+		{"OpenAPI path for a2a", []string{"--interface", "a2a", "--port", "8000", "--openapi-path", "/openapi.yaml"},
+			"am.invalid_argument"},
+		{"OpenAPI path outside the folder", []string{"--interface", "custom", "--port", "8000",
+			"--openapi-path", "/../openapi.yaml"}, "am.invalid_argument"},
+		{"OpenAPI path with a space", []string{"--interface", "custom", "--port", "8000",
+			"--openapi-path", "/open api.yaml"}, "am.invalid_argument"},
 		{"no run command", []string{"--run-command", " "}, "am.invalid_argument"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -256,22 +265,65 @@ func TestAgentCreateRefusalsAskNothingOfTheProduct(t *testing.T) {
 	}
 }
 
-func TestAgentCreateOfACustomInterfaceSendsItsPortAndBasePath(t *testing.T) {
+func TestAgentCreateOfACustomInterfaceSendsItsPortBasePathAndOpenAPIPath(t *testing.T) {
+	for _, tc := range []struct{ given, want string }{
+		{"/openapi.yaml", "/openapi.yaml"},
+		{"spec/openapi.yaml", "/spec/openapi.yaml"},
+	} {
+		t.Run(tc.given, func(t *testing.T) {
+			stub := newProductStub(t, map[string]stubRoute{
+				"POST /orgs/acme/projects/demo/agents": {status: http.StatusAccepted, body: supportAgent},
+			})
+
+			outcome := run(stub.inProject().running("agent", "create").with(sampleCreate...).
+				with("--interface", "custom", "--port", "9090", "--base-path", "/api", "--openapi-path", tc.given))
+
+			mustSucceed(t, outcome)
+			var body struct {
+				AgentType      map[string]string `json:"agentType"`
+				InputInterface struct {
+					Port     float64 `json:"port"`
+					BasePath string  `json:"basePath"`
+					Schema   struct {
+						Path string `json:"path"`
+					} `json:"schema"`
+				} `json:"inputInterface"`
+			}
+			_ = json.Unmarshal([]byte(stub.sent("POST /orgs/acme/projects/demo/agents")[0]), &body)
+			if body.AgentType["subType"] != "custom-api" || body.InputInterface.Port != 9090 ||
+				body.InputInterface.BasePath != "/api" || body.InputInterface.Schema.Path != tc.want {
+				t.Errorf("agentType = %v, inputInterface = %+v, want schema path %s",
+					body.AgentType, body.InputInterface, tc.want)
+			}
+		})
+	}
+}
+
+func TestAgentShowOfACustomAgentReportsItsOpenAPIPath(t *testing.T) {
+	custom := strings.Replace(supportAgent, `"subType":"chat-api"},`,
+		`"subType":"custom-api"},"inputInterface":{"type":"HTTP","port":8000,"basePath":"/",`+
+			`"schema":{"path":"/openapi.yaml"}},`, 1)
 	stub := newProductStub(t, map[string]stubRoute{
-		"POST /orgs/acme/projects/demo/agents": {status: http.StatusAccepted, body: supportAgent},
+		"/orgs/acme/projects/demo/agents/support-agent": {status: http.StatusOK, body: custom},
 	})
 
-	outcome := run(stub.inProject().running("agent", "create").with(sampleCreate...).
-		with("--interface", "custom", "--port", "9090", "--base-path", "/api"))
+	outcome := run(stub.inProject().running("agent", "show").with("support-agent"))
 
 	mustSucceed(t, outcome)
-	var body struct {
-		AgentType      map[string]string `json:"agentType"`
-		InputInterface map[string]any    `json:"inputInterface"`
+	if got, _ := field(outcome, "openapiPath"); got != "/openapi.yaml" {
+		t.Errorf("openapiPath = %q, want /openapi.yaml", got)
 	}
-	_ = json.Unmarshal([]byte(stub.sent("POST /orgs/acme/projects/demo/agents")[0]), &body)
-	if body.AgentType["subType"] != "custom-api" || body.InputInterface["port"] != float64(9090) ||
-		body.InputInterface["basePath"] != "/api" {
-		t.Errorf("agentType = %v, inputInterface = %v", body.AgentType, body.InputInterface)
+}
+
+func TestAgentShowOfAChatAgentHasNoOpenAPIPath(t *testing.T) {
+	stub := newProductStub(t, map[string]stubRoute{
+		"/orgs/acme/projects/demo/agents/support-agent": {status: http.StatusOK, body: supportAgent},
+	})
+
+	outcome := run(stub.inProject().running("agent", "show").with("support-agent"))
+
+	mustSucceed(t, outcome)
+	if got, found := field(outcome, "openapiPath"); found {
+		t.Errorf("openapiPath = %q, want none for a chat agent", got)
 	}
 }
