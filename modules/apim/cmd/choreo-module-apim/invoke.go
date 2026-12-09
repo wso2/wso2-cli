@@ -253,11 +253,11 @@ func readableBody(body []byte, truncated bool) (text, encoding string) {
 	if !utf8.Valid(body) {
 		return base64.StdEncoding.EncodeToString(body), "base64"
 	}
-	if !json.Valid(body) || len(body)*(1+2*jsonDepth(body)) > invocationBodyLimit {
+	if !json.Valid(body) || int64(len(body))*(1+2*int64(jsonDepth(body))) > invocationBodyLimit {
 		return string(body), ""
 	}
 	var indented bytes.Buffer
-	if err := json.Indent(&indented, body, "", "  "); err != nil {
+	if err := json.Indent(&indented, body, "", "  "); err != nil || indented.Len() > invocationBodyLimit {
 		return string(body), ""
 	}
 	return indented.String(), ""
@@ -409,7 +409,7 @@ func invocationUnavailable(err error, apiID, audience string) error {
 	// module returns unchanged in code, and that wording cannot name iam.
 	return problem.New(refusal.Category, "apim.api_token_unavailable", refusal.Message).
 		WithRecovery("Mint a token for " + audience + " with an application of the environment's " +
-			"identity provider: choreo iam app token create <app> --resource " + audience +
+			"identity provider: choreo iam app token create <app> --resource " + shellWord(audience) +
 			" --client-secret-file <file> -o json | jq -r .token > token, then run choreo apim api invoke " +
 			apiID + " <path> --token-file token.")
 }

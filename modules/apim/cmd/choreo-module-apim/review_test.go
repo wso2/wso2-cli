@@ -110,3 +110,12 @@ func TestAnUntruncatedBodyEndingMidCharacterIsReturnedInBase64(t *testing.T) {
 		t.Fatalf("got %q (%s)", got, encoding)
 	}
 }
+
+func TestAnAudienceThatIsNotOneShellWordIsQuotedInTheRecovery(t *testing.T) {
+	if got := shellWord("https://api.example.test/hello?tenant=a&b"); got != "'https://api.example.test/hello?tenant=a&b'" {
+		t.Fatalf("got %s", got)
+	}
+	if got := shellWord("https://api.example.test/hello"); got != "https://api.example.test/hello" {
+		t.Fatalf("got %s", got)
+	}
+}
