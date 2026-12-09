@@ -231,3 +231,33 @@ func TestEnvironmentDeployOfAProjectWithOnlySharedChangesPointsAtIncludeShared(t
 		t.Fatalf("problem = %+v after %v", outcome.Problem, stub.calls)
 	}
 }
+
+func TestEnvironmentDeployReportsAMissingDependencyAndOffersWithDependencies(t *testing.T) {
+	stub := newOrgMgtStub(t, twoEnvironments)
+	stub.applied = `{"code":"GTW-1032","message":{"defaultValue":"dependency_not_deployed: flow/f-1"}}`
+	stub.Config.Handler = wrapRealApply(stub.Config.Handler, http.StatusConflict)
+	outcome := runApps(stub.URL, "shop", []string{"environment", "deploy"})
+	if outcome.Problem == nil || outcome.Problem.Code != "iam.dependency_not_deployed" ||
+		!strings.Contains(outcome.Problem.Message, "flow/f-1") ||
+		!strings.Contains(outcome.Problem.Recovery, "--with-dependencies") || len(stub.calls) != 3 {
+		t.Fatalf("problem %+v after %v", outcome.Problem, stub.calls)
+	}
+
+	stub.calls = nil
+	runApps(stub.URL, "shop", []string{"environment", "deploy"}, "--with-dependencies")
+	if !strings.Contains(stub.calls[2], `"withDependencies":true`) {
+		t.Fatalf("--with-dependencies was not sent: %s", stub.calls[2])
+	}
+}
+
+// wrapRealApply answers the apply that is not a dry run with status.
+func wrapRealApply(next http.Handler, status int) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(strings.NewReader(string(body)))
+		if strings.HasSuffix(r.URL.Path, "/apply") && !strings.Contains(string(body), `"dryRun":true`) {
+			w = statusWriter{ResponseWriter: w, status: status}
+		}
+		next.ServeHTTP(w, r)
+	})
+}

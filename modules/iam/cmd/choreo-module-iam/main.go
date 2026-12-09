@@ -250,7 +250,7 @@ func commands() *cobratree.Tree {
 	environmentsListCommand.Flags().StringVar(&environmentListFlagsValue.project, "project", "",
 		"The project whose pipeline orders the environments. Defaults to the context's project.")
 	environmentsDeployCommand := &cobra.Command{
-		Use:     "deploy [<id>] [--project <handle>] [--shared <name>]... [--include-shared] [--dry-run]",
+		Use:     "deploy [<id>] [--project <handle>] [--shared <name>]... [--include-shared] [--with-dependencies] [--dry-run]",
 		Short:   "Deploy the latest identity configuration to an environment.",
 		Example: "  choreo iam environment deploy development --project <handle>",
 	}
@@ -261,6 +261,8 @@ func commands() *cobratree.Tree {
 		"Also send every pending shared change, one created outside any project.")
 	environmentsDeployCommand.Flags().StringArrayVar(&deployFlags.shared, "shared", nil,
 		"Also send this pending shared change, by name; repeat for more.")
+	environmentsDeployCommand.Flags().BoolVar(&deployFlags.withDeps, "with-dependencies", false,
+		"Let the control plane add what the sent changes need, when the environment lacks it.")
 	environmentsDeployCommand.Flags().BoolVar(&deployFlags.dryRun, "dry-run", false,
 		"Report what the deploy would change and apply nothing.")
 	environmentsCommand.AddCommand(environmentsListCommand, environmentsDeployCommand)

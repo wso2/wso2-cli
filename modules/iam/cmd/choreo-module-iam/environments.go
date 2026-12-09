@@ -18,6 +18,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"sort"
 	"strconv"
@@ -148,6 +149,7 @@ type environmentDeployFlags struct {
 	project       string
 	includeShared bool
 	shared        []string
+	withDeps      bool
 	dryRun        bool
 }
 
@@ -158,6 +160,9 @@ type applyRequest struct {
 	DryRun    bool     `json:"dryRun,omitempty"`
 	Project   string   `json:"project"`
 	Selection []string `json:"selection,omitempty"`
+	// WithDependencies widens a selection to what it needs; sent only when
+	// asked for, since a project's apply is otherwise never widened.
+	WithDependencies *bool `json:"withDependencies,omitempty"`
 }
 
 type valueReference struct {
@@ -255,6 +260,9 @@ func environmentsDeploy(command *cobra.Command, flags *environmentDeployFlags) m
 		if flags.includeShared {
 			rerun += " --include-shared"
 		}
+		if flags.withDeps {
+			rerun += " --with-dependencies"
+		}
 
 		var dry applyResult
 		if err := client.Post(ctx, path, applyRequest{Version: "latest", DryRun: true, Project: project}, &dry); err != nil {
@@ -293,8 +301,18 @@ func environmentsDeploy(command *cobra.Command, flags *environmentDeployFlags) m
 				apply.Selection = append(apply.Selection, c.Key)
 			}
 		}
+		if flags.withDeps {
+			widen := true
+			apply.WithDependencies = &widen
+		}
 		var applied applyResult
 		if err := client.Post(ctx, path, apply, &applied); err != nil {
+			var refused thunder.Failure
+			if errors.As(err, &refused) && refused.Code == "GTW-1032" && !flags.withDeps {
+				return result.Result{}, moduleProblem("iam.dependency_not_deployed",
+					"the environment "+target.ID+" lacks something this deploy needs: "+refused.Message,
+					"Run "+rerun+" --with-dependencies to send what it needs as well, after checking it with --dry-run.")
+			}
 			return result.Result{}, callFailed(err, "deploy to "+target.ID, request.Context.Endpoint)
 		}
 		next := "Applications deployed here mint tokens at " + target.issuer() + "/oauth2/token: run choreo iam " +
@@ -405,5 +423,5 @@ func orDash(value string) string {
 
 func deployUsageProblem(message string) error {
 	return usageProblemWith(message, "Run choreo iam environment deploy [<id>] [--project <handle>] "+
-		"[--shared <name>]... [--include-shared] [--dry-run].")
+		"[--shared <name>]... [--include-shared] [--with-dependencies] [--dry-run].")
 }
