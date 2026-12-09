@@ -58,6 +58,10 @@ func captureStderr(t *testing.T, fn func()) string {
 func TestGatewayRegisterPrintsTheTokenOnceOnStdoutAndTheWarningOnStderr(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if r.Header.Get("Authorization") != "Bearer control-plane-token" {
+			http.Error(w, `{"code":"UNAUTHORIZED"}`, http.StatusUnauthorized)
+			return
+		}
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v0.9/gateways":
 			w.WriteHeader(http.StatusCreated)
@@ -105,6 +109,16 @@ func TestGatewayRegisterPrintsTheTokenOnceOnStdoutAndTheWarningOnStderr(t *testi
 	if !foundField {
 		t.Fatalf("the result carries no token field: %+v", outcome.Result.Fields)
 	}
+	if outcome.Result.Schema != GatewaySchema {
+		t.Fatalf("schema = %q, want %q", outcome.Result.Schema, GatewaySchema)
+	}
+	for _, want := range []string{"id=prod-gateway-01", "displayName=Production Gateway 01",
+		"functionalityType=regular", "endpoints=https://api.example.com:8443/api/v1"} {
+		if !strings.Contains(rendering, want+"\n") {
+			t.Errorf("the result does not carry %q:\n%s", want, rendering)
+		}
+	}
+	assertEndsWithNext(t, outcome)
 }
 
 func TestGatewayRegisterDefaultsTypeToRegular(t *testing.T) {
@@ -241,6 +255,10 @@ func TestGatewayRegisterRefusesAnEmptyToken(t *testing.T) {
 func TestGatewayTokenCreateMintsATokenForAnExistingGatewayAndPrintsItOnce(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if r.Header.Get("Authorization") != "Bearer control-plane-token" {
+			http.Error(w, `{"code":"UNAUTHORIZED"}`, http.StatusUnauthorized)
+			return
+		}
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v0.9/gateways/gw-1/tokens" {
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{"id":"tok-2","token":"rotated-token"}`))
@@ -271,6 +289,10 @@ func TestGatewayTokenCreateMintsATokenForAnExistingGatewayAndPrintsItOnce(t *tes
 	if !strings.Contains(stderr, "will not be shown again") {
 		t.Fatalf("stderr does not carry the one-time warning: %q", stderr)
 	}
+	if outcome.Result.Schema != GatewayTokenSchema || !strings.Contains(rendered(outcome), "gatewayId=gw-1\n") {
+		t.Fatalf("schema %q, result\n%s", outcome.Result.Schema, rendered(outcome))
+	}
+	assertEndsWithNext(t, outcome)
 }
 
 func TestGatewayRegisterEscapesTheHandleInTheTokenPath(t *testing.T) {

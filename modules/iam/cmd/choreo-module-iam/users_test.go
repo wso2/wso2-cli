@@ -81,6 +81,19 @@ func TestUsersListReportsEveryUserTheDeploymentReturns(t *testing.T) {
 	if outcome.Result.Schema != UsersSchema {
 		t.Errorf("schema = %q, want %q", outcome.Result.Schema, UsersSchema)
 	}
+	want := "count=2\n"
+	if out := renderFields(outcome); !strings.Contains(out, want) ||
+		!strings.Contains(out, "admin\tadmin@example.test\tu-1\nhello\thello@example.test\tu-2\n") {
+		t.Fatalf("the listing was\n%s", out)
+	}
+	var columns []string
+	for _, column := range outcome.Result.Columns {
+		columns = append(columns, column.Name)
+	}
+	if strings.Join(columns, ",") != "username,email,id" {
+		t.Fatalf("columns = %v", columns)
+	}
+	assertEndsWithNext(t, outcome)
 }
 
 func TestUsersListReadsAUserWhoseAttributesAreNotAllStrings(t *testing.T) {

@@ -131,13 +131,17 @@ func TestGatewayApisListReadsTheGatewayRecordNotTheControlPlane(t *testing.T) {
 		Command: []string{"gateway", "api", "list"},
 		Context: module.Context{Name: "c1", Endpoint: "http://control-plane.invalid",
 			GatewayEndpoint: gateway.URL},
-		Access: &testkit.Access{Token: "gateway-token"},
+		Access:         &testkit.Access{Token: "control-plane-token"},
+		AccessByRecord: map[string]*testkit.Access{module.RecordGateway: {Token: "gateway-token"}},
 	})
 	if outcome.Err != nil || outcome.Problem != nil {
 		t.Fatalf("gateway api list failed: err=%v problem=%v", outcome.Err, outcome.Problem)
 	}
 	if gateway.path != "/api/management/v1/rest-apis" {
 		t.Fatalf("the module called %q on the gateway", gateway.path)
+	}
+	if gateway.presented != "Bearer gateway-token" {
+		t.Fatalf("the gateway was called with %q, want the gateway record's token", gateway.presented)
 	}
 	if !strings.Contains(rendered(outcome), "deployed") {
 		t.Fatalf("the listing does not report the deployment state:\n%s", rendered(outcome))

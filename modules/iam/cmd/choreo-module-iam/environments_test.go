@@ -241,7 +241,8 @@ func TestEnvironmentDeployOfAProjectWithOnlySharedChangesPointsAtIncludeShared(t
 func TestEnvironmentDeployReportsAMissingDependencyAndOffersWithDependencies(t *testing.T) {
 	stub := newOrgMgtStub(t, twoEnvironments)
 	stub.applied = `{"code":"GTW-1032","message":{"defaultValue":"dependency_not_deployed: flow/f-1"}}`
-	stub.Config.Handler = wrapRealApply(stub.Config.Handler, http.StatusConflict)
+	withoutConflict := stub.Config.Handler
+	stub.Config.Handler = wrapRealApply(withoutConflict, http.StatusConflict)
 	outcome := runApps(stub.URL, "shop", []string{"environment", "deploy"})
 	if outcome.Problem == nil || outcome.Problem.Code != "iam.dependency_not_deployed" ||
 		!strings.Contains(outcome.Problem.Message, "flow/f-1") ||
@@ -250,18 +251,34 @@ func TestEnvironmentDeployReportsAMissingDependencyAndOffersWithDependencies(t *
 	}
 
 	stub.calls = nil
-	runApps(stub.URL, "shop", []string{"environment", "deploy"}, "--with-dependencies")
-	if !strings.Contains(stub.calls[2], `"withDependencies":true`) {
-		t.Fatalf("--with-dependencies was not sent: %s", stub.calls[2])
+	stub.applied = `{"gatewayId":"gw-dev","recorded":true,"diff":{"toVersion":"abc1234"}}`
+	stub.Config.Handler = wrapRealApplyUnless(withoutConflict, http.StatusConflict, `"withDependencies":true`)
+	retried := runApps(stub.URL, "shop", []string{"environment", "deploy"}, "--with-dependencies")
+	if retried.Err != nil || retried.Problem != nil {
+		t.Fatalf("the retry failed: err=%v problem=%+v", retried.Err, retried.Problem)
+	}
+	want := `POST /environments/development/apply {"version":"latest","project":"shop","withDependencies":true}`
+	if stub.calls[2] != want {
+		t.Fatalf("the retry sent\n%s\nwant\n%s", stub.calls[2], want)
+	}
+	if out := renderFields(retried); !strings.Contains(out, "recorded=true") || !strings.Contains(out, "version=abc1234") {
+		t.Fatalf("the retry's result was\n%s", out)
 	}
 }
 
 // wrapRealApply answers the apply that is not a dry run with status.
 func wrapRealApply(next http.Handler, status int) http.Handler {
+	return wrapRealApplyUnless(next, status, "")
+}
+
+// wrapRealApplyUnless answers a real apply with status, except one whose body
+// carries accepted.
+func wrapRealApplyUnless(next http.Handler, status int, accepted string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		r.Body = io.NopCloser(strings.NewReader(string(body)))
-		if strings.HasSuffix(r.URL.Path, "/apply") && !strings.Contains(string(body), `"dryRun":true`) {
+		if strings.HasSuffix(r.URL.Path, "/apply") && !strings.Contains(string(body), `"dryRun":true`) &&
+			(accepted == "" || !strings.Contains(string(body), accepted)) {
 			w = statusWriter{ResponseWriter: w, status: status}
 		}
 		next.ServeHTTP(w, r)

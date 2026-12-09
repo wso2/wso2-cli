@@ -625,9 +625,14 @@ func TestApisCreateRefusesNoPositionalArguments(t *testing.T) {
 		Command:   []string{"api", "create"},
 		Arguments: []string{"unexpected-arg", "-f", file, "--project", "p1"},
 		Context:   module.Context{Name: "c1", Endpoint: "http://unused.invalid"},
+		Access:    &testkit.Access{Token: "control-plane-token"},
 	})
-	if outcome.Problem == nil {
-		t.Fatalf("a positional argument was accepted: %+v", outcome.Result)
+	if outcome.Problem == nil || outcome.Problem.Code != "apim.invalid_argument" ||
+		!strings.Contains(outcome.Problem.Message, "takes no positional arguments") {
+		t.Fatalf("a positional argument was not refused as such: problem %+v result %+v", outcome.Problem, outcome.Result)
+	}
+	if len(outcome.AccessRequests) != 0 {
+		t.Fatalf("access was requested before the command line was checked: %+v", outcome.AccessRequests)
 	}
 }
 
