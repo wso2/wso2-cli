@@ -287,3 +287,37 @@ func TestApisDeployWaitRefusesATimeoutPastTheDeclaredDeadline(t *testing.T) {
 		t.Fatalf("problem %+v, posted %q", outcome.Problem, posted)
 	}
 }
+
+func TestApisDeployWaitTimesOutOnAReadThatOutlastsTheWaitTimeout(t *testing.T) {
+	posted := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v0.9/rest-apis/hello-api":
+			_, _ = w.Write([]byte(pipelineAPI))
+		case r.Method == http.MethodGet:
+			if posted {
+				select {
+				case <-r.Context().Done():
+				case <-time.After(5 * time.Second):
+				}
+			}
+			_, _ = w.Write([]byte(`{"list":[{"environment":"development","gateways":[
+				{"gatewayId":"dev-default","deploymentId":"dep-1","isDefault":true,"status":"DEPLOYED"}]}]}`))
+		default:
+			posted = true
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"list":[{"gatewayId":"dev-default","deploymentId":"dep-1","status":"DEPLOYING"}]}`))
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	started := time.Now()
+	outcome := runDeploy(server, "hello-api", "--wait", "--wait-timeout", "200ms")
+	if outcome.Problem == nil || outcome.Problem.Code != "apim.deploy_timeout" {
+		t.Fatalf("problem %+v", outcome.Problem)
+	}
+	if elapsed := time.Since(started); elapsed > 3*time.Second {
+		t.Fatalf("the wait ran %s past a 200ms --wait-timeout", elapsed)
+	}
+}

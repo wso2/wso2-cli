@@ -241,9 +241,20 @@ var waitPollInterval = 3 * time.Second
 func waitForPipeline(ctx context.Context, client platform.Client, request module.Request, api deployedAPI,
 	environment string, gatewayIDs []string, timeout time.Duration) ([]pipelineGateway, error) {
 	deadline := time.Now().Add(timeout)
+	bounded, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	timedOut := func() error {
+		return moduleProblem("apim.deploy_timeout",
+			fmt.Sprintf("the API %s was not deployed on %s within %s", api.ID,
+				strings.Join(gatewayIDs, ", "), timeout),
+			"Run choreo apim api list --project "+api.ProjectID+" later to see where it stands.")
+	}
 	for {
-		stages, found, err := readPipeline(ctx, client, api.ProjectID, api.ID)
+		stages, found, err := readPipeline(bounded, client, api.ProjectID, api.ID)
 		if err != nil {
+			if ctx.Err() == nil && bounded.Err() != nil {
+				return nil, timedOut()
+			}
 			return nil, callFailed(err, "read the deployments of the API "+api.ID, request.Context.Endpoint)
 		}
 		if !found {
@@ -281,10 +292,7 @@ func waitForPipeline(ctx context.Context, client platform.Client, request module
 			return current, nil
 		}
 		if time.Now().After(deadline) {
-			return nil, moduleProblem("apim.deploy_timeout",
-				fmt.Sprintf("the API %s was not deployed on %s within %s", api.ID,
-					strings.Join(gatewayIDs, ", "), timeout),
-				"Run choreo apim api list --project "+api.ProjectID+" later to see where it stands.")
+			return nil, timedOut()
 		}
 		select {
 		case <-ctx.Done():

@@ -19,6 +19,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,6 +30,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
@@ -215,29 +217,70 @@ func apisInvoke(command *cobra.Command, flags *apisInvokeFlags) module.Handler {
 				"Retry; if it keeps failing, check the gateway's logs for the call.")
 		}
 
-		return result.New(InvocationSchema).
+		report := result.New(InvocationSchema).
 			With("apiId", "API", apiID).
 			With("method", "Method", method).
 			With("url", "URL", target).
 			With("status", "Status", strconv.Itoa(answer.StatusCode)).
 			With("durationMs", "Duration (ms)", strconv.FormatInt(time.Since(started).Milliseconds(), 10)).
-			With("contentType", "Content-Type", answer.Header.Get("Content-Type")).
-			With("body", "Body", readableBody(body)), nil
+			With("contentType", "Content-Type", answer.Header.Get("Content-Type"))
+		text, encoding := readableBody(body)
+		if encoding != "" {
+			report = report.With("bodyEncoding", "Body encoding", encoding)
+		}
+		return report.With("body", "Body", text), nil
 	}
 }
 
-// readableBody indents a JSON answer, and returns any other exactly as the API
-// sent it. The value is a string either way: the result carries what the API
-// said, not this module's reading of it.
-func readableBody(body []byte) string {
-	if !json.Valid(body) {
-		return string(body)
+// readableBody indents a JSON answer, and returns any other text exactly as
+// the API sent it. A result's strings must be UTF-8, so a body cut at the
+// limit loses a split last character, and one that is not text at all is
+// returned in base64, with encoding saying so.
+func readableBody(body []byte) (text, encoding string) {
+	if !utf8.Valid(body) {
+		start := len(body) - 1
+		for start > 0 && len(body)-start < utf8.UTFMax && !utf8.RuneStart(body[start]) {
+			start--
+		}
+		if start >= 0 && !utf8.FullRune(body[start:]) && utf8.Valid(body[:start]) {
+			body = body[:start]
+		}
+	}
+	if !utf8.Valid(body) {
+		return base64.StdEncoding.EncodeToString(body), "base64"
+	}
+	if !json.Valid(body) || len(body)*(1+2*jsonDepth(body)) > invocationBodyLimit {
+		return string(body), ""
 	}
 	var indented bytes.Buffer
-	if err := json.Indent(&indented, body, "", "  "); err != nil || indented.Len() > invocationBodyLimit {
-		return string(body)
+	if err := json.Indent(&indented, body, "", "  "); err != nil {
+		return string(body), ""
 	}
-	return indented.String()
+	return indented.String(), ""
+}
+
+// jsonDepth is the deepest nesting in a valid JSON document. Indenting adds
+// two spaces a level to each line, so the depth bounds what indenting costs
+// before anything is allocated.
+func jsonDepth(body []byte) int {
+	depth, deepest, inString, escaped := 0, 0, false, false
+	for _, b := range body {
+		switch {
+		case escaped:
+			escaped = false
+		case inString && b == '\\':
+			escaped = true
+		case b == '"':
+			inString = !inString
+		case inString:
+		case b == '{' || b == '[':
+			depth++
+			deepest = max(deepest, depth)
+		case b == '}' || b == ']':
+			depth--
+		}
+	}
+	return deepest
 }
 
 // invocationArguments reads the API id and the path to call under its

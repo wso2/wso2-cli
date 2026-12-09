@@ -38,9 +38,11 @@ func TestCreatingAnAPIRefusesAFileOfMoreThanOneDocument(t *testing.T) {
 }
 
 func TestCreatingAnAPIRefusesAnUpstreamWithNeitherURLNorRef(t *testing.T) {
-	doc := strings.Replace(helloAPIDocument, "url: http://mockapi-c1:8080", "timeout: 5s", 1)
-	if _, err := createRESTAPIRequest([]byte(doc), "shop"); err == nil {
-		t.Fatal("an upstream with neither url nor ref was accepted")
+	doc := strings.Replace(helloAPIDocument, "url: http://mockapi-c1:8080", `url: ""`, 1)
+	_, err := createRESTAPIRequest([]byte(doc), "shop")
+	var refusal problem.Problem
+	if !errors.As(err, &refusal) || !strings.Contains(refusal.Message, "url or ref") {
+		t.Fatalf("err = %v", err)
 	}
 }
 
@@ -75,7 +77,29 @@ func TestAPIListRefusesAPositionalArgument(t *testing.T) {
 
 func TestAnIndentedBodyPastTheLimitIsReturnedAsSent(t *testing.T) {
 	body := []byte("[" + strings.Repeat("1,", invocationBodyLimit/2-1) + "1]")
-	if got := readableBody(body); got != string(body) {
+	if got, _ := readableBody(body); got != string(body) {
 		t.Fatalf("a body whose indented form passes the limit was indented to %d bytes", len(got))
+	}
+}
+
+func TestADeeplyNestedBodyIsNotIndented(t *testing.T) {
+	body := []byte(strings.Repeat("[", 10000) + strings.Repeat("]", 10000))
+	if got, _ := readableBody(body); got != string(body) {
+		t.Fatalf("a deeply nested body was indented to %d bytes", len(got))
+	}
+}
+
+func TestABodyCutInsideACharacterLosesOnlyThatCharacter(t *testing.T) {
+	body := []byte("héllo")
+	got, encoding := readableBody(body[:2])
+	if got != "h" || encoding != "" {
+		t.Fatalf("got %q (%s)", got, encoding)
+	}
+}
+
+func TestABodyThatIsNotTextIsReturnedInBase64(t *testing.T) {
+	got, encoding := readableBody([]byte{0xff, 0xfe, 0x00, 0x80, 'a'})
+	if encoding != "base64" || got != "//4AgGE=" {
+		t.Fatalf("got %q (%s)", got, encoding)
 	}
 }
