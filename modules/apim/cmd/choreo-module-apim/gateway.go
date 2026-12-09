@@ -82,7 +82,7 @@ type gatewayToken struct {
 // gatewayRegister answers:
 //
 //	choreo apim gateway register <handle> --display-name <name> \
-//	    --endpoint <url> [--endpoint <url> ...] [--type regular|ai|event]
+//	    --gateway-url <url> [--gateway-url <url> ...] [--type regular|ai|event]
 //
 // It registers the gateway and then mints its registration token in the same
 // run, because the token is only ever readable at the moment
@@ -95,14 +95,14 @@ func gatewayRegister(command *cobra.Command, flags *gatewayRegisterFlags) module
 	return func(ctx context.Context, request module.Request) (result.Result, error) {
 		handle, err := exactlyOneArgument(command.Flags().Args(),
 			"choreo apim gateway register needs the gateway's handle",
-			"Run choreo apim gateway register <handle> --display-name <name> --endpoint <url>.")
+			"Run choreo apim gateway register <handle> --display-name <name> --gateway-url <url>.")
 		if err != nil {
 			return result.Result{}, err
 		}
 		if flags.displayName == "" || len(flags.endpoints) == 0 {
 			return result.Result{}, usageProblem(
 				"choreo apim gateway register needs a display name and at least one endpoint",
-				"Run choreo apim gateway register "+handle+" --display-name <name> --endpoint <url>.")
+				"Run choreo apim gateway register "+handle+" --display-name <name> --gateway-url <url>.")
 		}
 		gwType := flags.gwType
 		if gwType == "" {
@@ -111,7 +111,7 @@ func gatewayRegister(command *cobra.Command, flags *gatewayRegisterFlags) module
 		if !gatewayFunctionalityTypes[gwType] {
 			return result.Result{}, usageProblem(
 				"--type must be one of regular, ai, event; got "+gwType,
-				"Run choreo apim gateway register "+handle+" --display-name <name> --endpoint <url> "+
+				"Run choreo apim gateway register "+handle+" --display-name <name> --gateway-url <url> "+
 					"--type regular|ai|event.")
 		}
 

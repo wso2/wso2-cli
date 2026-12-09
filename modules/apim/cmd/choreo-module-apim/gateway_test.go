@@ -76,7 +76,7 @@ func TestGatewayRegisterPrintsTheTokenOnceOnStdoutAndTheWarningOnStderr(t *testi
 		outcome = testkit.Run(context.Background(), moduleOptions(), commands().Commands(), testkit.Invocation{
 			Command: []string{"gateway", "register"},
 			Arguments: []string{"prod-gateway-01", "--display-name", "Production Gateway 01",
-				"--endpoint", "https://api.example.com:8443/api/v1"},
+				"--gateway-url", "https://api.example.com:8443/api/v1"},
 			Context: module.Context{Name: "c1", Endpoint: server.URL},
 			Access:  &testkit.Access{Token: "control-plane-token"},
 		})
@@ -130,7 +130,7 @@ func TestGatewayRegisterDefaultsTypeToRegular(t *testing.T) {
 		outcome := testkit.Run(context.Background(), moduleOptions(), commands().Commands(), testkit.Invocation{
 			Command: []string{"gateway", "register"},
 			Arguments: []string{"gw-1", "--display-name", "Gateway",
-				"--endpoint", "https://gw.example.test"},
+				"--gateway-url", "https://gw.example.test"},
 			Context: module.Context{Name: "c1", Endpoint: server.URL},
 			Access:  &testkit.Access{Token: "control-plane-token"},
 		})
@@ -154,7 +154,7 @@ func TestGatewayRegisterRefusesAnUnknownType(t *testing.T) {
 	outcome := testkit.Run(context.Background(), moduleOptions(), commands().Commands(), testkit.Invocation{
 		Command: []string{"gateway", "register"},
 		Arguments: []string{"gw-1", "--display-name", "Gateway",
-			"--endpoint", "https://gw.example.test", "--type", "batch"},
+			"--gateway-url", "https://gw.example.test", "--type", "batch"},
 		Context: module.Context{Name: "c1", Endpoint: server.URL},
 		Access:  &testkit.Access{Token: "control-plane-token"},
 	})
@@ -187,7 +187,7 @@ func TestGatewayRegisterLeavesTheGatewayRegisteredAndNamesTokenCreateWhenTheToke
 		outcome = testkit.Run(context.Background(), moduleOptions(), commands().Commands(), testkit.Invocation{
 			Command: []string{"gateway", "register"},
 			Arguments: []string{"gw-1", "--display-name", "Gateway",
-				"--endpoint", "https://gw.example.test"},
+				"--gateway-url", "https://gw.example.test"},
 			Context: module.Context{Name: "c1", Endpoint: server.URL},
 			Access:  &testkit.Access{Token: "control-plane-token"},
 		})
@@ -225,7 +225,7 @@ func TestGatewayRegisterRefusesAnEmptyToken(t *testing.T) {
 		outcome = testkit.Run(context.Background(), moduleOptions(), commands().Commands(), testkit.Invocation{
 			Command: []string{"gateway", "register"},
 			Arguments: []string{"gw-1", "--display-name", "Gateway",
-				"--endpoint", "https://gw.example.test"},
+				"--gateway-url", "https://gw.example.test"},
 			Context: module.Context{Name: "c1", Endpoint: server.URL},
 			Access:  &testkit.Access{Token: "control-plane-token"},
 		})
@@ -295,7 +295,7 @@ func TestGatewayRegisterEscapesTheHandleInTheTokenPath(t *testing.T) {
 		outcome := testkit.Run(context.Background(), moduleOptions(), commands().Commands(), testkit.Invocation{
 			Command: []string{"gateway", "register"},
 			Arguments: []string{"gw-1", "--display-name", "Gateway",
-				"--endpoint", "https://gw.example.test"},
+				"--gateway-url", "https://gw.example.test"},
 			Context: module.Context{Name: "c1", Endpoint: server.URL},
 			Access:  &testkit.Access{Token: "control-plane-token"},
 		})
@@ -329,7 +329,7 @@ func TestGatewayRegisterCarriesTheMintFailureReasonAndReusesNotAuthorizedOn403(t
 		outcome = testkit.Run(context.Background(), moduleOptions(), commands().Commands(), testkit.Invocation{
 			Command: []string{"gateway", "register"},
 			Arguments: []string{"gw-1", "--display-name", "Gateway",
-				"--endpoint", "https://gw.example.test"},
+				"--gateway-url", "https://gw.example.test"},
 			Context: module.Context{Name: "c1", Endpoint: server.URL},
 			Access:  &testkit.Access{Token: "control-plane-token"},
 		})
@@ -368,7 +368,7 @@ func TestGatewayRegisterFallsBackToTheHandleWhenTheCreatedIdIsEmpty(t *testing.T
 		outcome = testkit.Run(context.Background(), moduleOptions(), commands().Commands(), testkit.Invocation{
 			Command: []string{"gateway", "register"},
 			Arguments: []string{"gw-1", "--display-name", "Gateway",
-				"--endpoint", "https://gw.example.test"},
+				"--gateway-url", "https://gw.example.test"},
 			Context: module.Context{Name: "c1", Endpoint: server.URL},
 			Access:  &testkit.Access{Token: "control-plane-token"},
 		})

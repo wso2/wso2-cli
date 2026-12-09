@@ -55,7 +55,7 @@ var commandScopes = []struct {
 	{[]string{"api", "invoke"}, []string{"hello-api-v1"},
 		[]string{"ap:gateway:read", "ap:rest_api:deployment:read", "ap:rest_api:read"}},
 	{[]string{"api", "token", "create"}, []string{"hello-api-v1"}, []string{"ap:rest_api:read"}},
-	{[]string{"gateway", "register"}, []string{"g", "--display-name", "G", "--endpoint", "https://g.example"}, nil},
+	{[]string{"gateway", "register"}, []string{"g", "--display-name", "G", "--gateway-url", "https://g.example"}, nil},
 	{[]string{"gateway", "token", "create"}, []string{"g"}, nil},
 	{[]string{"gateway", "list"}, nil, []string{"ap:gateway:read"}},
 }

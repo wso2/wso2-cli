@@ -277,23 +277,23 @@ func commands() *cobratree.Tree {
 	gatewayCommand := &cobra.Command{
 		Use:   "gateway",
 		Short: "Register a gateway and read what it is actually serving.",
-		Example: "  choreo apim gateway register <handle> --display-name <name> --endpoint <url>\n" +
+		Example: "  choreo apim gateway register <handle> --display-name <name> --gateway-url <url>\n" +
 			"  choreo apim gateway api list",
 	}
 	gatewayRegisterCommand := &cobra.Command{
-		Use: "register <handle> --display-name <name> --endpoint <url> " +
-			"[--endpoint <url> ...] [--type regular|ai|event]",
+		Use: "register <handle> --display-name <name> --gateway-url <url> " +
+			"[--gateway-url <url> ...] [--type regular|ai|event]",
 		Short:   "Register a gateway with the control plane and mint its registration token.",
-		Example: "  choreo apim gateway register <handle> --display-name <name> --endpoint <url>",
+		Example: "  choreo apim gateway register <handle> --display-name <name> --gateway-url <url>",
 	}
 	registerFlags := &gatewayRegisterFlags{}
 	gatewayRegisterCommand.Flags().StringVar(&registerFlags.displayName, "display-name", "",
 		"The gateway's human-readable name.")
-	gatewayRegisterCommand.Flags().StringArrayVar(&registerFlags.endpoints, "endpoint", nil,
+	gatewayRegisterCommand.Flags().StringArrayVar(&registerFlags.endpoints, "gateway-url", nil,
 		"A network endpoint the gateway exposes; repeat for more than one.")
 	gatewayRegisterCommand.Flags().StringVar(&registerFlags.gwType, "type", "",
 		"The gateway's functionality type: regular, ai, or event. Defaults to regular.")
-	markRequired(gatewayRegisterCommand, "display-name", "endpoint")
+	markRequired(gatewayRegisterCommand, "display-name", "gateway-url")
 	gatewayCommand.AddCommand(gatewayRegisterCommand)
 
 	gatewayTokenCommand := &cobra.Command{
