@@ -219,7 +219,7 @@ func TestEnvironmentDeployOfOnlyDeletionsPointsAtTheProjectNotAToken(t *testing.
 		t.Fatalf("deploy failed: err=%v problem=%v", outcome.Err, outcome.Problem)
 	}
 	out := renderFields(outcome)
-	if strings.Contains(out, "app token create") || !strings.Contains(out, "choreo project delete shop") {
+	if strings.Contains(out, "app token create") || !strings.Contains(out, "run choreo project delete shop to remove the project") {
 		t.Fatalf("the result was\n%s", out)
 	}
 	assertEndsWithNext(t, outcome)

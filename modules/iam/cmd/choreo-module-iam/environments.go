@@ -332,7 +332,7 @@ func environmentsDeploy(command *cobra.Command, flags *environmentDeployFlags) m
 			"app token create <app> --resource <identifier> --client-secret-file <file>."
 		if onlyDeletions(selected) {
 			next = "The deletions are deployed to " + target.ID + "; once every environment has them, " +
-				"choreo project delete " + project + " can remove the project."
+				"run choreo project delete " + project + " to remove the project."
 		}
 		if applied.Queued {
 			next = "Another deploy was running; this one is applied when it finishes. " +
