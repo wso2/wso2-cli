@@ -322,9 +322,9 @@ func environmentsDeploy(command *cobra.Command, flags *environmentDeployFlags) m
 				return result.Result{}, moduleProblem("iam.owned_by_another_project",
 					"the environment "+target.ID+" holds a resource this deploy sends under another project: "+
 						refused.Message,
-					"It was deployed from a project that was deleted, or that still owns it. Deploy its deletion "+
-						"from that project, or ask an organization admin to remove it if the project is gone; "+
-						"deploy a project's IAM deletions before deleting the project.")
+					"Run choreo iam environment deploy "+target.ID+" --project <owning-project> --dry-run to "+
+						"see it from the project that owns it; if that project was deleted before its IAM deletions "+
+						"were deployed, an organization admin must remove it, so deploy them before deleting a project.")
 			}
 			return result.Result{}, callFailed(err, "deploy to "+target.ID, request.Context.Endpoint)
 		}

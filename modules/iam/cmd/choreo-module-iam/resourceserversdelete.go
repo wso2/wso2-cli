@@ -37,7 +37,8 @@ const ResourceServerRemovalSchema = "iam.resourceServerRemoval/v1"
 // shell, which asks at a terminal and refuses where nothing may be asked;
 // --yes skips the question.
 type resourceServerDeleteFlags struct {
-	yes bool
+	project string
+	yes     bool
 }
 
 type resourceServerResources struct {
@@ -93,7 +94,11 @@ func resourceServersDelete(command *cobra.Command, flags *resourceServerDeleteFl
 				"Run choreo iam resource-server list to see what it records.")
 		}
 
-		probe := newDraftProbe(ctx, client, request.Context.Project, request.Context.Endpoint)
+		project := flags.project
+		if project == "" {
+			project = request.Context.Project
+		}
+		probe := newDraftProbe(ctx, client, project, request.Context.Endpoint)
 		before, err := probe.state(ctx, found.ID)
 		if err != nil {
 			probe = nil

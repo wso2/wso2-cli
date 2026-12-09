@@ -267,9 +267,9 @@ func undeployThroughPipeline(ctx context.Context, client platform.Client, endpoi
 	return undeployed, true, nil
 }
 
-// alreadyInactive says an undeploy was refused because the deployment is no
-// longer active. The listing lags an undeploy by a moment, so a deployment it
-// still calls DEPLOYED can already be inactive: the outcome asked for.
+// The listing lags an undeploy by a moment, so a deployment it still calls
+// DEPLOYED can already be inactive: the outcome asked for. WSO2 Cloud's
+// pipeline route states that only in its message.
 func alreadyInactive(err error) bool {
 	var refusal platform.Failure
 	return errors.As(err, &refusal) && (refusal.Code == "DEPLOYMENT_NOT_ACTIVE" ||

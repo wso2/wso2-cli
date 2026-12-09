@@ -173,11 +173,13 @@ func commands() *cobratree.Tree {
 		panic(err)
 	}
 	resourceServersDeleteCommand := &cobra.Command{
-		Use:     "delete <id-or-identifier> [--yes]",
+		Use:     "delete <id-or-identifier> [--project <handle>] [--yes]",
 		Short:   "Delete a resource server and its permissions, asking first; choreo iam resource-server list shows the ids.",
 		Example: "  choreo iam resource-server delete <id-or-identifier>",
 	}
 	deleteFlags := resourceServerDeleteFlags{}
+	resourceServersDeleteCommand.Flags().StringVar(&deleteFlags.project, "project", "",
+		"The project whose IAM draft to watch for the deletion. Defaults to the context's project.")
 	resourceServersDeleteCommand.Flags().BoolVar(&deleteFlags.yes, "yes", false,
 		"Delete without asking for confirmation.")
 	resourceServersCommand.AddCommand(resourceServersListCommand, resourceServersCreateCommand,

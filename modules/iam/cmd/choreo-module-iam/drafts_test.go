@@ -180,9 +180,9 @@ func TestAppDeleteOfAnUnknownAppIsNotFound(t *testing.T) {
 const sharedRS = `{"key":"resource_server/rs-2","id":"rs-2","name":"hello-api","resourceType":"resource_server",` +
 	`"change":"deleted","section":"shared"}`
 
-func TestResourceServerDeleteWaitsForTheDraftOfTheContextsProject(t *testing.T) {
+func TestResourceServerDeleteWaitsForTheDraftOfTheNamedProject(t *testing.T) {
 	draft := newLaggingDraft(t, 2, "", sharedRS)
-	outcome := runApps(draft.URL, "shop", []string{"resource-server", "delete"}, "rs-2", "--yes")
+	outcome := runApps(draft.URL, "", []string{"resource-server", "delete"}, "rs-2", "--project", "shop", "--yes")
 	if outcome.Err != nil || outcome.Problem != nil || draft.count("DELETE /resource-servers/rs-2") != 1 ||
 		draft.dryRuns != 3 {
 		t.Fatalf("problem %+v after %v", outcome.Problem, draft.calls)
@@ -207,7 +207,7 @@ func TestEnvironmentDeployExplainsAResourceDeployedUnderAnotherProject(t *testin
 	outcome := runApps(stub.URL, "shop", []string{"environment", "deploy"})
 	if outcome.Problem == nil || outcome.Problem.Code != "iam.owned_by_another_project" ||
 		!strings.Contains(outcome.Problem.Message, "belongs to another project") ||
-		!strings.Contains(outcome.Problem.Recovery, "before deleting the project") {
+		!strings.Contains(outcome.Problem.Recovery, "before deleting a project") {
 		t.Fatalf("problem %+v", outcome.Problem)
 	}
 }

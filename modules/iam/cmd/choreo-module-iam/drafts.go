@@ -62,7 +62,6 @@ func (p *draftProbe) dryRun(ctx context.Context) (applyResult, error) {
 	return answer, err
 }
 
-// state is the change the draft lists for the resource, "" when none.
 func (p *draftProbe) state(ctx context.Context, id string) (string, error) {
 	if p == nil {
 		return "", nil
@@ -79,7 +78,6 @@ func (p *draftProbe) state(ctx context.Context, id string) (string, error) {
 	return "", nil
 }
 
-// shown says the draft lists a created resource.
 func shown(change string) bool { return change != "" }
 
 // removedFrom says the draft lists a deleted resource's removal, given the
