@@ -120,7 +120,7 @@ func TestAppTokenCreateRefusesAnEnvironmentWithNoIdentityProviderYet(t *testing.
 	}, nil)
 	outcome := runApps(management.URL, "shop", []string{"app", "token", "create"}, "hello-client",
 		"--resource", "https://hello.example", "--client-secret-file", secretFile(t, "s"))
-	if outcome.Problem == nil || outcome.Problem.Code != "iam.no_gateway" {
-		t.Fatalf("problem = %+v, want iam.no_gateway", outcome.Problem)
+	if outcome.Problem == nil || outcome.Problem.Code != "iam.no_identity_provider" {
+		t.Fatalf("problem = %+v, want iam.no_identity_provider", outcome.Problem)
 	}
 }

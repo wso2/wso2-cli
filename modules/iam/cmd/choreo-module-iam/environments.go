@@ -393,14 +393,18 @@ func applyReport(target environment, project string, recorded, dryRun bool, vers
 
 // missingValues states each value a dry run found missing for a change this
 // deploy sends, with where it is used. The control plane lists every value the
-// whole version lacks, other projects' included, so the rest are left out.
+// whole version lacks, other projects' included, so a value only other
+// resources use is left out; one it names no user for is kept, since nothing
+// says this deploy does not need it.
 func missingValues(answer applyResult, sent []change) []string {
 	ids := map[string]bool{}
 	for _, c := range sent {
 		ids[c.ID] = true
 	}
+	referenced := map[string]bool{}
 	var missing []string
 	for _, reference := range answer.Missing.References {
+		referenced[reference.Name] = true
 		if !ids[reference.ResourceID] {
 			continue
 		}
@@ -411,6 +415,14 @@ func missingValues(answer applyResult, sent []change) []string {
 		}
 		missing = append(missing, entry+")")
 	}
+	for kind, names := range map[string][]string{"variable": answer.Missing.Variables, "secret": answer.Missing.Secrets} {
+		for _, name := range names {
+			if !referenced[name] {
+				missing = append(missing, kind+" "+name)
+			}
+		}
+	}
+	sort.Strings(missing)
 	return missing
 }
 

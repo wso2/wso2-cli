@@ -262,3 +262,14 @@ func wrapRealApply(next http.Handler, status int) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
+
+func TestEnvironmentDeployStopsAtAMissingValueNoResourceIsNamedFor(t *testing.T) {
+	stub := newOrgMgtStub(t, twoEnvironments)
+	stub.dryRun = `{"dryRun":true,"diff":{"changes":[{"id":"rs-1","name":"hello","change":"added","section":"project"}]},
+		"missing":{"secrets":["ORPHAN_SECRET"]}}`
+	outcome := runApps(stub.URL, "shop", []string{"environment", "deploy"})
+	if outcome.Problem == nil || outcome.Problem.Code != "iam.values_missing" ||
+		!strings.Contains(outcome.Problem.Message, "secret ORPHAN_SECRET") || len(stub.calls) != 2 {
+		t.Fatalf("problem %+v after %v", outcome.Problem, stub.calls)
+	}
+}

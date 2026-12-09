@@ -19,6 +19,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -101,7 +102,7 @@ func appsToken(command *cobra.Command, flags *appTokenFlags) module.Handler {
 		}
 		issuer := target.issuer()
 		if issuer == "" {
-			return result.Result{}, moduleProblem("iam.no_gateway",
+			return result.Result{}, moduleProblem("iam.no_identity_provider",
 				"the environment "+target.ID+" has no identity provider to mint a token at yet",
 				"Run choreo iam environment deploy "+target.ID+", then retry.")
 		}
@@ -211,8 +212,8 @@ func clientCredentialsToken(ctx context.Context, endpoint, clientID, secret, res
 }
 
 func tokenRefused(err error, app, environment string) error {
-	refusal, ok := err.(tokenFailure)
-	if !ok {
+	var refusal tokenFailure
+	if !errors.As(err, &refusal) {
 		return moduleProblem("iam.deployment_unreachable",
 			"the shell could not reach the identity provider of "+environment+" to mint a token",
 			"Check that this machine can reach it, then retry.")

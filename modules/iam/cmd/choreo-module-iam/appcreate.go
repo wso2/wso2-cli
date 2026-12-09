@@ -81,22 +81,18 @@ func appsCreate(command *cobra.Command, flags *appCreateFlags) module.Handler {
 		if project == "" && flags.ou == "" {
 			project = request.Context.Project
 		}
-		placement := map[string]any{}
+		placementKey, placement := "ouId", ""
 		if project != "" {
-			projectID, err := resolveProjectID(ctx, client, project, request.Context.Endpoint)
-			if err != nil {
-				return result.Result{}, err
-			}
-			placement["projectId"] = projectID
+			placementKey = "projectId"
+			placement, err = resolveProjectID(ctx, client, project, request.Context.Endpoint)
 		} else {
-			ouID, err := resolveOrganizationUnitID(ctx, client, flags.ou, request.Context.Endpoint)
-			if err != nil {
-				return result.Result{}, err
-			}
-			placement["ouId"] = ouID
+			placement, err = resolveOrganizationUnitID(ctx, client, flags.ou, request.Context.Endpoint)
+		}
+		if err != nil {
+			return result.Result{}, err
 		}
 		body := map[string]any{
-			"name": name, "type": "m2m",
+			"name": name, "type": "m2m", placementKey: placement,
 			"isRegistrationFlowEnabled": false, "isRecoveryFlowEnabled": false,
 			"inboundAuthConfig": []map[string]any{{
 				"type": "oauth2",
@@ -106,9 +102,6 @@ func appsCreate(command *cobra.Command, flags *appCreateFlags) module.Handler {
 					"publicClient":            false,
 				},
 			}},
-		}
-		for key, value := range placement {
-			body[key] = value
 		}
 		if flags.description != "" {
 			body["description"] = flags.description
@@ -131,7 +124,7 @@ func appsCreate(command *cobra.Command, flags *appCreateFlags) module.Handler {
 		case secret == "":
 			report = report.With("clientSecret", "Client secret", "-")
 		case flags.secretFile != "":
-			if err := os.WriteFile(flags.secretFile, []byte(secret+"\n"), 0o600); err != nil {
+			if err := writeNewSecretFile(flags.secretFile, secret); err != nil {
 				// The application exists and its secret is shown nowhere
 				// else, so it is shown here rather than lost.
 				fmt.Fprintln(os.Stderr, appSecretNote)
@@ -175,4 +168,18 @@ func resolveProjectID(ctx context.Context, client thunder.Client, project, endpo
 		}
 	}
 	return "", appUsageProblem("the deployment records no project " + project)
+}
+
+// writeNewSecretFile creates the file, refusing one that appeared since the
+// check before the application was created, so no secret is overwritten.
+func writeNewSecretFile(path, secret string) error {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := file.WriteString(secret + "\n"); err != nil {
+		_ = file.Close()
+		return err
+	}
+	return file.Close()
 }
