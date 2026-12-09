@@ -24,6 +24,8 @@ use (
 	.
 	./modules/example
 	./modules/am
+	./modules/apim
+	./modules/iam
 	./modules/intg
 	./sdk
 )
