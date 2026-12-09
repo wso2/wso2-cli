@@ -266,7 +266,7 @@ func environmentsDeploy(command *cobra.Command, flags *environmentDeployFlags) m
 		if err != nil {
 			return result.Result{}, callFailed(err, "check the deploy to "+target.ID, request.Context.Endpoint)
 		}
-		selected, withShared, err := selectChanges(dry, flags, func(without string) string {
+		selected, err := selectChanges(dry, flags, func(without string) string {
 			return deployCommand(target.ID, project, flags, without)
 		})
 		if err != nil {
@@ -295,11 +295,15 @@ func environmentsDeploy(command *cobra.Command, flags *environmentDeployFlags) m
 				With(NextField, "Next", "Apply it with "+rerun+"."), nil
 		}
 
+		// The selection pins the apply to what the dry run previewed, so a
+		// change that reaches the draft in between is not sent unreported.
 		apply := applyRequest{Version: "latest", Project: project}
-		if withShared {
-			for _, c := range selected {
-				apply.Selection = append(apply.Selection, c.Key)
+		for _, c := range selected {
+			if c.Key == "" {
+				apply.Selection = nil
+				break
 			}
+			apply.Selection = append(apply.Selection, c.Key)
 		}
 		if flags.withDeps {
 			widen := true
@@ -398,16 +402,14 @@ func onlyDeletions(sent []change) bool {
 }
 
 // selectChanges is what this deploy sends: the project's pending changes, and
-// the shared ones the flags name. withShared says a selection must be sent,
-// because without one a project's apply leaves shared changes out.
+// the shared ones the flags name.
 func selectChanges(dry applyResult, flags *environmentDeployFlags, rerun func(without string) string) (
-	[]change, bool, error) {
+	[]change, error) {
 	wanted := map[string]bool{}
 	for _, name := range flags.shared {
 		wanted[name] = false
 	}
 	var selected []change
-	withShared := false
 	for _, c := range dry.Diff.Changes {
 		switch {
 		case c.ofProject():
@@ -415,16 +417,15 @@ func selectChanges(dry applyResult, flags *environmentDeployFlags, rerun func(wi
 		case c.shared() && (flags.includeShared || hasKey(wanted, c.Name) || hasKey(wanted, c.Key)):
 			wanted[c.Name], wanted[c.Key] = true, true
 			selected = append(selected, c)
-			withShared = true
 		}
 	}
 	for _, name := range flags.shared {
 		if !wanted[name] {
-			return nil, false, deployUsageProblem("--shared " + shellWord(name) + " names no pending shared " +
+			return nil, deployUsageProblem("--shared " + shellWord(name) + " names no pending shared " +
 				"change" + sharedClause(sharedNames(dry)) + "; run " + rerun(name) + " --dry-run to see what is pending")
 		}
 	}
-	return selected, withShared, nil
+	return selected, nil
 }
 
 // deployCommand is the deploy as this one was asked for, leaving out the

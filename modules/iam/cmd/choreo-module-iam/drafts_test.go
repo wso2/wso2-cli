@@ -383,3 +383,18 @@ func TestTheDraftWaitAnchorsOnTheShellsDeadlineWhenItPassesOne(t *testing.T) {
 		t.Fatalf("deadline %s, want %s", got, shell.Add(-draftMargin))
 	}
 }
+
+func TestEnvironmentDeployAppliesOnlyWhatItsDryRunPreviewed(t *testing.T) {
+	stub := newOrgMgtStub(t, twoEnvironments)
+	stub.dryRun = `{"dryRun":true,"diff":{"changes":[
+		{"key":"application/a-1","id":"a-1","name":"hello","change":"added","section":"project"},
+		{"id":"a-2","name":"keyless","change":"added","section":"other"}]}}`
+	outcome := runApps(stub.URL, "shop", []string{"environment", "deploy"})
+	if outcome.Err != nil || outcome.Problem != nil {
+		t.Fatalf("deploy failed: err=%v problem=%+v", outcome.Err, outcome.Problem)
+	}
+	want := `POST /environments/development/apply {"version":"latest","project":"shop","selection":["application/a-1"]}`
+	if stub.calls[2] != want {
+		t.Fatalf("the apply was\n%s\nwant\n%s", stub.calls[2], want)
+	}
+}

@@ -100,7 +100,7 @@ func TestEnvironmentDeployChecksWithADryRunThenAppliesTheProjectsChangesToTheFir
 	want := []string{
 		"GET /environments?project=shop ",
 		`POST /environments/development/apply {"version":"latest","dryRun":true,"project":"shop"}`,
-		`POST /environments/development/apply {"version":"latest","project":"shop"}`,
+		`POST /environments/development/apply {"version":"latest","project":"shop","selection":["resource_server/rs-1"]}`,
 	}
 	if strings.Join(stub.calls, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("the calls were\n%s\nwant\n%s", strings.Join(stub.calls, "\n"), strings.Join(want, "\n"))
@@ -257,7 +257,8 @@ func TestEnvironmentDeployReportsAMissingDependencyAndOffersWithDependencies(t *
 	if retried.Err != nil || retried.Problem != nil {
 		t.Fatalf("the retry failed: err=%v problem=%+v", retried.Err, retried.Problem)
 	}
-	want := `POST /environments/development/apply {"version":"latest","project":"shop","withDependencies":true}`
+	want := `POST /environments/development/apply {"version":"latest","project":"shop",` +
+		`"selection":["resource_server/rs-1"],"withDependencies":true}`
 	if stub.calls[2] != want {
 		t.Fatalf("the retry sent\n%s\nwant\n%s", stub.calls[2], want)
 	}
