@@ -54,12 +54,13 @@ type draftProbe struct {
 	deadline time.Time
 }
 
+// draftWaitDeadline anchors on the deadline the shell passes when it passes
+// one, since the shell's clock starts before the handler does.
 func draftWaitDeadline(ctx context.Context, started time.Time) time.Time {
-	deadline := started.Add(draftDeadline - draftMargin)
-	if shell, ok := ctx.Deadline(); ok && shell.Add(-draftMargin).Before(deadline) {
-		deadline = shell.Add(-draftMargin)
+	if shell, ok := ctx.Deadline(); ok {
+		return shell.Add(-draftMargin)
 	}
-	return deadline
+	return started.Add(draftDeadline - draftMargin)
 }
 
 // newDraftProbe is nil when there is no project to dry-run, as on a
@@ -70,7 +71,10 @@ func newDraftProbe(ctx context.Context, client thunder.Client, project, endpoint
 	if project == "" {
 		return nil
 	}
-	environments, err := readEnvironments(ctx, client, project, endpoint)
+	deadline := draftWaitDeadline(ctx, started)
+	bounded, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	environments, err := readEnvironments(bounded, client, project, endpoint)
 	if err != nil || len(environments) == 0 {
 		fmt.Fprintln(os.Stderr, "Not waiting for the IAM draft: the environments of "+project+
 			" could not be read; check with choreo iam environment deploy --dry-run before deploying.")
@@ -78,7 +82,7 @@ func newDraftProbe(ctx context.Context, client thunder.Client, project, endpoint
 	}
 	return &draftProbe{client: client, project: project,
 		path:     "/environments/" + url.PathEscape(environments[0].ID) + "/apply",
-		deadline: draftWaitDeadline(ctx, started)}
+		deadline: deadline}
 }
 
 func (p *draftProbe) dryRun(ctx context.Context) (applyResult, error) {

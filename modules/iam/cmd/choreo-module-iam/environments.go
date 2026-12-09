@@ -291,7 +291,7 @@ func environmentsDeploy(command *cobra.Command, flags *environmentDeployFlags) m
 					"them), then run "+rerun+" again.")
 		}
 		if flags.dryRun {
-			return applyReport(target, project, dry.Recorded, true, dry.Diff.ToVersion, selected).
+			return applyReport(target, project, dry.Recorded, true, false, dry.Diff.ToVersion, selected).
 				With(NextField, "Next", "Apply it with "+rerun+"."), nil
 		}
 
@@ -339,7 +339,7 @@ func environmentsDeploy(command *cobra.Command, flags *environmentDeployFlags) m
 					" before you run choreo project delete " + shellWord(project) + "."
 			}
 		}
-		return applyReport(target, project, applied.Recorded, false, applied.Diff.ToVersion, selected).
+		return applyReport(target, project, applied.Recorded, false, applied.Queued, applied.Diff.ToVersion, selected).
 			With(NextField, "Next", next), nil
 	}
 }
@@ -467,7 +467,8 @@ func sharedClause(names []string) string {
 	return "; the pending shared changes are " + strings.Join(names, ", ")
 }
 
-func applyReport(target environment, project string, recorded, dryRun bool, version string, sent []change) result.Result {
+func applyReport(target environment, project string, recorded, dryRun, queued bool, version string,
+	sent []change) result.Result {
 	names := make([]string, len(sent))
 	for i, c := range sent {
 		names[i] = c.ResourceType + " " + c.Name + " (" + c.Change + ")"
@@ -477,6 +478,7 @@ func applyReport(target environment, project string, recorded, dryRun bool, vers
 		With("project", "Project", project).
 		With("dryRun", "Dry run", strconv.FormatBool(dryRun)).
 		With("recorded", "Recorded", strconv.FormatBool(recorded)).
+		With("queued", "Queued", strconv.FormatBool(queued)).
 		With("version", "Version", orDash(version)).
 		With("changes", "Changes sent", strings.Join(names, "; "))
 }

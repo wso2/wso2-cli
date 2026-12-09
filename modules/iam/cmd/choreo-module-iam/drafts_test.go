@@ -268,7 +268,8 @@ func TestAQueuedDeletionOnlyDeploySaysToWaitBeforeDeletingTheProject(t *testing.
 		t.Fatalf("deploy failed: err=%v problem=%v", outcome.Err, outcome.Problem)
 	}
 	out := renderFields(outcome)
-	if !strings.Contains(out, "Wait until choreo iam environment list shows development running v2 before") {
+	if !strings.Contains(out, "queued=true\n") ||
+		!strings.Contains(out, "Wait until choreo iam environment list shows development running v2 before") {
 		t.Fatalf("the result was\n%s", out)
 	}
 }
@@ -371,5 +372,14 @@ func TestAppCreateStopsWaitingAtItsDeadlineAndStillReturnsTheSecret(t *testing.T
 	}
 	if draft.dryRuns > 1 {
 		t.Fatalf("the draft was read %d times past the deadline", draft.dryRuns)
+	}
+}
+
+func TestTheDraftWaitAnchorsOnTheShellsDeadlineWhenItPassesOne(t *testing.T) {
+	shell := time.Now().Add(time.Minute)
+	ctx, cancel := context.WithDeadline(context.Background(), shell)
+	defer cancel()
+	if got := draftWaitDeadline(ctx, time.Now().Add(time.Hour)); !got.Equal(shell.Add(-draftMargin)) {
+		t.Fatalf("deadline %s, want %s", got, shell.Add(-draftMargin))
 	}
 }

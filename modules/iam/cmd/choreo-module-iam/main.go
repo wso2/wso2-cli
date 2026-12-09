@@ -296,7 +296,7 @@ func commands() *cobratree.Tree {
 	cobratree.ResultFields(appsTokenCreateCommand, "app", "environment", "issuer", "resource", "expiresAt", "scope",
 		"token", NextField)
 	cobratree.ResultFields(environmentsListCommand, "count", "rows", NextField)
-	cobratree.ResultFields(environmentsDeployCommand, "environment", "project", "dryRun", "recorded", "version",
+	cobratree.ResultFields(environmentsDeployCommand, "environment", "project", "dryRun", "recorded", "queued", "version",
 		"changes", NextField)
 	cobratree.ResultFields(resourceServersListCommand, "count", "rows", NextField)
 	cobratree.ResultFields(resourceServersCreateCommand, "id", "name", "identifier", "permissions", NextField)
