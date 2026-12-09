@@ -352,10 +352,13 @@ func invocationUnavailable(err error, apiID, audience string) error {
 	if !errors.As(err, &refusal) || refusal.Code != "auth.invocation_unavailable" {
 		return err
 	}
-	return refusal.WithRecovery("Mint a token for " + audience + " with an application of the environment's " +
-		"identity provider: choreo iam app token <app> --resource " + audience +
-		" --client-secret-file <file> -o json | jq -r .token > token, then run choreo apim api invoke " +
-		apiID + " <path> --token-file token.")
+	// A new code, because the shell restores its own wording over a denial a
+	// module returns unchanged in code, and that wording cannot name iam.
+	return problem.New(refusal.Category, "apim.api_token_unavailable", refusal.Message).
+		WithRecovery("Mint a token for " + audience + " with an application of the environment's " +
+			"identity provider: choreo iam app token create <app> --resource " + audience +
+			" --client-secret-file <file> -o json | jq -r .token > token, then run choreo apim api invoke " +
+			apiID + " <path> --token-file token.")
 }
 
 // readTokenFile reads a bearer token from a file, so it never has to be typed
@@ -369,7 +372,7 @@ func readTokenFile(path string) (string, error) {
 	token := strings.TrimSpace(string(data))
 	if token == "" || strings.ContainsAny(token, " \t\r\n") {
 		return "", usageProblem("the token file "+path+" does not hold one bearer token",
-			"Write the token alone to the file, as choreo iam app token -o json | jq -r .token does.")
+			"Write the token alone to the file, as choreo iam app token create -o json | jq -r .token does.")
 	}
 	return token, nil
 }

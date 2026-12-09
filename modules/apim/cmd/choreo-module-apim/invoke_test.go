@@ -320,10 +320,11 @@ func TestApisTokenOnAContextThatCannotExchangePointsAtAnApplicationToken(t *test
 			Access:         &testkit.Access{Token: "control-plane-token"},
 			AccessByRecord: map[string]*testkit.Access{module.RecordAPI: {Deny: &denied}},
 		})
-		if outcome.Problem == nil || outcome.Problem.Code != "auth.invocation_unavailable" {
-			t.Fatalf("%s: problem = %+v, want the shell's own code", command, outcome.Problem)
+		if outcome.Problem == nil || outcome.Problem.Code != "apim.api_token_unavailable" ||
+			outcome.Problem.Message != "cannot exchange" {
+			t.Fatalf("%s: problem = %+v, want the module's own code with the shell's message", command, outcome.Problem)
 		}
-		for _, named := range []string{"choreo iam app token", "--resource " + helloAudience, "--token-file"} {
+		for _, named := range []string{"choreo iam app token create", "--resource " + helloAudience, "--token-file"} {
 			if !strings.Contains(outcome.Problem.Recovery, named) {
 				t.Errorf("%s: the recovery %q does not name %q", command, outcome.Problem.Recovery, named)
 			}
