@@ -109,6 +109,9 @@ type integration struct {
 	Created     string `json:"createdAt"`
 	Deleting    bool   `json:"deleting"`
 	Warning     string `json:"warning"`
+	// BindingError says why a private repository could not be linked, which
+	// leaves the integration with nothing it can build.
+	BindingError string `json:"sourceBindingError"`
 }
 
 func (c integration) kind() string {
@@ -399,7 +402,8 @@ func (f *integrationCreateFlags) bind(command *cobra.Command) {
 	flags.StringVar(&f.kind, "type", "", "What it is: "+strings.Join(slices.Sorted(maps.Keys(integrationTypes)), ", ")+".")
 	flags.StringVar(&f.runtime, "runtime", "", "What its source is built with: "+
 		strings.Join(slices.Sorted(maps.Keys(integrationRuntimes)), ", ")+".")
-	flags.StringVar(&f.repo, "repo", "", "The https clone URL of a public git repository.")
+	flags.StringVar(&f.repo, "repo", "", "The https clone URL of the git repository. A private GitHub "+
+		"repository needs choreo github connect first.")
 	flags.StringVar(&f.branch, "branch", "", "The branch to build.")
 	flags.StringVar(&f.path, "path", "", "The directory of the integration within the repository. "+
 		"Defaults to the repository root.")
@@ -491,6 +495,16 @@ func integrationCreate(command *cobra.Command, flags *integrationCreateFlags) mo
 		if err != nil {
 			return result.Result{}, err
 		}
+		// A private GitHub repository is reached through the Choreo GitHub App
+		// installed on its owner. The check comes before the create, so a
+		// missing installation creates nothing.
+		if repository, onGitHub := parseGitHubRepository(flags.repo); onGitHub && repository.isPrivate(ctx) {
+			installation, err := githubInstallationFor(ctx, client, repository, request.Context.Endpoint)
+			if err != nil {
+				return result.Result{}, err
+			}
+			body["githubApp"] = githubAppSource(repository, installation)
+		}
 		var created integration
 		if err := client.Post(ctx, projectIntegrationsPath(project), body, &created); err != nil {
 			return result.Result{}, integrationCreateFailed(err, name, request.Context.Endpoint)
@@ -500,6 +514,9 @@ func integrationCreate(command *cobra.Command, flags *integrationCreateFlags) mo
 		}
 		if created.Project == "" {
 			created.Project = project
+		}
+		if created.BindingError == githubAuthRequired {
+			return result.Result{}, undoUnlinkedCreate(ctx, client, created)
 		}
 		// Integration names are unique across the organization, and the
 		// platform suffixes a taken one rather than refusing it.
@@ -517,6 +534,30 @@ func integrationCreate(command *cobra.Command, flags *integrationCreateFlags) mo
 			With("warning", "Warning", orDash(created.Warning)), request, created.Project, created.ID).
 			With(NextField, "Next", next), nil
 	}
+}
+
+// githubAuthRequired is the sourceBindingError of a create that could not
+// link its private repository because Choreo holds no current GitHub
+// authorization for the user.
+const githubAuthRequired = "github-auth-required"
+
+// undoUnlinkedCreate deletes an integration whose private repository could
+// not be linked, since it can never build, and states why. The console
+// leaves it for the user to delete; a command line run by an agent should
+// not leave a half-made integration behind for a retry to collide with.
+func undoUnlinkedCreate(ctx context.Context, client platform.Client, created integration) error {
+	refused := problem.New(problem.CategoryAuthPolicy, "intg.github_auth_required",
+		"Choreo could not link the private repository because it holds no current GitHub authorization for you, "+
+			"so the integration "+created.ID+" was deleted again").
+		WithRecovery(githubConnectRecovery)
+	if err := client.Delete(ctx, withProject(integrationPath(created.ID), created.Project)); err != nil {
+		return problem.New(problem.CategoryAuthPolicy, "intg.github_auth_required",
+			"Choreo could not link the private repository because it holds no current GitHub authorization for "+
+				"you, and the integration "+created.ID+", which cannot build, could not be deleted: "+err.Error()).
+			WithRecovery("Run choreo intg integration delete " + created.ID + " --project " + created.Project +
+				" --yes, then choreo github connect, then run this command again.")
+	}
+	return refused
 }
 
 // integrationCreateFailed maps the refusals that mean something particular for a
