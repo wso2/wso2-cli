@@ -314,7 +314,7 @@ func deployedEndpoint(ctx context.Context, client platform.Client, endpoint, api
 	case len(serving) == 0:
 		return "", moduleProblem("apim.not_deployed",
 			"the API "+apiID+" is not deployed on any gateway, so there is nothing to call",
-			"Run choreo apim api deploy "+apiID+" --gateway-id <gateway-id>, then retry.")
+			"Run choreo apim api deploy "+apiID+", then retry.")
 	case len(serving) > 1:
 		return "", usageProblem(
 			"the API "+apiID+" is deployed on more than one gateway ("+strings.Join(serving, ", ")+")",

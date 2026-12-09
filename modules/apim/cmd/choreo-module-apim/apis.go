@@ -139,7 +139,7 @@ func apisCreate(command *cobra.Command, flags *apisCreateFlags) module.Handler {
 			With("version", "Version", created.Version).
 			With("context", "Context", created.Context).
 			With(NextField, "Next",
-				"Run choreo apim api deploy "+created.ID+" --gateway-id <gateway-id> to deploy it."), nil
+				"Run choreo apim api deploy "+created.ID+" to deploy it."), nil
 	}
 }
 
