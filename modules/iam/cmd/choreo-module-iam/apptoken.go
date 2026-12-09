@@ -96,7 +96,7 @@ func appsToken(command *cobra.Command, flags *appTokenFlags) module.Handler {
 			return result.Result{}, err
 		}
 		target, err := chooseEnvironment(environments, flags.environment,
-			"Run choreo iam app token create "+positional[0]+" --env <id>")
+			"Run choreo iam app token create "+shellWord(positional[0])+" --env <id>")
 		if err != nil {
 			return result.Result{}, err
 		}

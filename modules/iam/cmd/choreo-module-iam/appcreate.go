@@ -152,7 +152,7 @@ func appsCreate(command *cobra.Command, flags *appCreateFlags) module.Handler {
 		}
 		return report.With(NextField, "Next",
 			"Deploy it with "+deploy+", then mint a token with choreo iam app token create "+
-				name+" --resource <identifier> --client-secret-file <file>"+scope+"."), nil
+				shellWord(name)+" --resource <identifier> --client-secret-file <file>"+scope+"."), nil
 	}
 }
 
