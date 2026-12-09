@@ -21,6 +21,7 @@ import (
 	"errors"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -91,11 +92,7 @@ func undeployActive(ctx context.Context, client platform.Client, endpoint, apiID
 		query := url.Values{"gatewayId": {d.GatewayID}}
 		path := base + "/" + url.PathEscape(d.DeploymentID) + "/undeploy?" + query.Encode()
 		if err := client.Post(ctx, path, nil, nil); err != nil {
-			// The listing lags an undeploy by a moment, so a deployment it
-			// still calls DEPLOYED can already be inactive. That is the
-			// outcome asked for, not a refusal.
-			var refusal platform.Failure
-			if errors.As(err, &refusal) && refusal.Code == "DEPLOYMENT_NOT_ACTIVE" {
+			if alreadyInactive(err) {
 				continue
 			}
 			return undeployed, removalCallFailed(err, "undeploy the API", endpoint, "API "+apiID)
@@ -258,6 +255,9 @@ func undeployThroughPipeline(ctx context.Context, client platform.Client, endpoi
 			path := pipelinePath(api.ProjectID, api.ID) + "/deployments/" + url.PathEscape(gateway.DeploymentID) +
 				"/undeploy?" + query.Encode() + "&" + pipelineKind
 			if err := client.Post(ctx, path, nil, nil); err != nil {
+				if alreadyInactive(err) {
+					continue
+				}
 				return undeployed, true, removalCallFailed(err, "undeploy the API", endpoint, "API "+apiID)
 			}
 			undeployed = append(undeployed, deployment{DeploymentID: gateway.DeploymentID,
@@ -265,4 +265,13 @@ func undeployThroughPipeline(ctx context.Context, client platform.Client, endpoi
 		}
 	}
 	return undeployed, true, nil
+}
+
+// alreadyInactive says an undeploy was refused because the deployment is no
+// longer active. The listing lags an undeploy by a moment, so a deployment it
+// still calls DEPLOYED can already be inactive: the outcome asked for.
+func alreadyInactive(err error) bool {
+	var refusal platform.Failure
+	return errors.As(err, &refusal) && (refusal.Code == "DEPLOYMENT_NOT_ACTIVE" ||
+		strings.Contains(strings.ToLower(refusal.Message), "no active deployment"))
 }

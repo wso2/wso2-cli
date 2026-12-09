@@ -230,3 +230,37 @@ func TestApisDeployWaitRefusesANonPositiveTimeoutBeforeDeploying(t *testing.T) {
 		t.Fatalf("problem %+v, posted %q", outcome.Problem, posted)
 	}
 }
+
+func TestApisDeleteRightAfterAnUndeployTreatsTheLaggingDeploymentAsUndeployed(t *testing.T) {
+	// Seen on WSO2 Cloud: right after api undeploy the pipeline still lists
+	// the deployment, and undeploying it again answers "No active deployment
+	// found".
+	var posted string
+	var calls []string
+	server := pipelineServer(t, `{"list":[{"environment":"development","gateways":[
+		{"gatewayId":"dev-default","deploymentId":"dep-1","status":"DEPLOYED"}]}]}`, &posted, &calls)
+	pipeline := server.Config.Handler
+	deleted := false
+	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/undeploy"):
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"code":"404","message":"No active deployment found"}`))
+		case r.Method == http.MethodDelete:
+			deleted = true
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			pipeline.ServeHTTP(w, r)
+		}
+	})
+	outcome := testkit.Run(context.Background(), moduleOptions(), commands().Commands(), testkit.Invocation{
+		Command:   []string{"api", "delete"},
+		Arguments: []string{"hello-api", "--yes"},
+		Context:   module.Context{Name: "c1", Endpoint: server.URL},
+		Access:    &testkit.Access{Token: "control-plane-token"},
+	})
+	if outcome.Err != nil || outcome.Problem != nil || !deleted {
+		t.Fatalf("api delete stopped at an inactive deployment: err=%v problem=%v", outcome.Err, outcome.Problem)
+	}
+}
