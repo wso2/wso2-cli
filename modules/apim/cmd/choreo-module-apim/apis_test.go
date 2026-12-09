@@ -728,3 +728,32 @@ spec:
 		t.Fatalf("the refusal does not give the proper message: %q", outcome.Problem.Message)
 	}
 }
+
+func TestApisDeployWithoutAProjectPipelineRefusesTheFlagsOnlyAPipelineTakes(t *testing.T) {
+	posted := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet && r.URL.Path == "/api/v0.9/rest-apis/hello-api" {
+			_, _ = w.Write([]byte(`{"id":"hello-api"}`))
+			return
+		}
+		if r.Method == http.MethodPost {
+			posted = true
+		}
+		http.Error(w, `{"code":"NOT_FOUND"}`, http.StatusNotFound)
+	}))
+	t.Cleanup(server.Close)
+	for _, extra := range [][]string{{"--wait"}, {"--build-id", "b1"}, {"--endpoint-url", "https://b.example"},
+		{"--env", "development"}} {
+		outcome := testkit.Run(context.Background(), moduleOptions(), commands().Commands(), testkit.Invocation{
+			Command:   []string{"api", "deploy"},
+			Arguments: append([]string{"hello-api", "--gateway-id", "gw-1"}, extra...),
+			Context:   module.Context{Name: "c1", Endpoint: server.URL},
+			Access:    &testkit.Access{Token: "control-plane-token"},
+		})
+		if outcome.Problem == nil || outcome.Problem.Code != "apim.invalid_argument" ||
+			!strings.Contains(outcome.Problem.Message, extra[0]) || posted {
+			t.Fatalf("%v: problem %+v, posted %v", extra, outcome.Problem, posted)
+		}
+	}
+}

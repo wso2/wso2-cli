@@ -529,6 +529,19 @@ func apisDeploy(command *cobra.Command, flags *apisDeployFlags) module.Handler {
 // route, which associates the API with the gateway itself.
 func deployToGateway(ctx context.Context, client platform.Client, request module.Request, apiID string,
 	flags apisDeployFlags) (result.Result, error) {
+	var pipelineOnly []string
+	for flag, set := range map[string]bool{"--env": flags.environment != "", "--build-id": flags.buildID != "",
+		"--endpoint-url": flags.endpoint != "", "--wait": flags.wait} {
+		if set {
+			pipelineOnly = append(pipelineOnly, flag)
+		}
+	}
+	if len(pipelineOnly) > 0 {
+		sort.Strings(pipelineOnly)
+		return result.Result{}, usageProblem(strings.Join(pipelineOnly, ", ")+" only apply to a deployment with "+
+			"project pipelines, and this one deploys through platform-api's /rest-apis route",
+			"Run choreo apim api deploy "+apiID+" --gateway-id <gateway-id>.")
+	}
 	if flags.gatewayID == "" {
 		return result.Result{}, usageProblem(
 			"choreo apim api deploy needs the gateway to deploy to",
