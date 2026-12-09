@@ -185,7 +185,7 @@ func commands() *cobratree.Tree {
 
 	appsCommand := &cobra.Command{
 		Use:   "app",
-		Short: "Read and create the applications this deployment registers.",
+		Short: "Read and create the applications this deployment registers, and mint their tokens.",
 		Example: "  choreo iam app list\n" +
 			"  choreo iam app create <name> --secret-file <file>",
 	}
@@ -207,7 +207,33 @@ func commands() *cobratree.Tree {
 		"The organization unit that owns it, by id or handle, in place of --project.")
 	appsCreateCommand.Flags().StringVar(&appFlags.secretFile, "secret-file", "",
 		"Write the client secret to this new file (mode 0600) instead of showing it.")
-	appsCommand.AddCommand(appsListCommand, appsCreateCommand)
+	appsTokenCommand := &cobra.Command{
+		Use:     "token",
+		Short:   "Mint access tokens for an application.",
+		Example: "  choreo iam app token create <app> --resource <identifier> --client-secret-file <file>",
+	}
+	appsTokenCreateCommand := &cobra.Command{
+		Use:   "create <app> --resource <identifier> --client-secret-file <file> [--env <id>]",
+		Short: "Mint a token for a backend application at an environment's identity provider.",
+		Example: "  choreo iam app token create <app> --resource <identifier> --client-secret-file <file> " +
+			"--env development",
+	}
+	var tokenFlags appTokenFlags
+	appsTokenCreateCommand.Flags().StringVar(&tokenFlags.resource, "resource", "",
+		"The identifier of the resource server the token is for.")
+	appsTokenCreateCommand.Flags().StringVar(&tokenFlags.clientSecretFile, "client-secret-file", "",
+		"A file holding the application's client secret.")
+	appsTokenCreateCommand.Flags().StringVar(&tokenFlags.environment, "env", "",
+		"The environment whose identity provider mints the token. Defaults to the first.")
+	appsTokenCreateCommand.Flags().StringVar(&tokenFlags.project, "project", "",
+		"The project whose pipeline orders the environments. Defaults to the context's project.")
+	for _, name := range []string{"resource", "client-secret-file"} {
+		if err := appsTokenCreateCommand.MarkFlagRequired(name); err != nil {
+			panic(err)
+		}
+	}
+	appsTokenCommand.AddCommand(appsTokenCreateCommand)
+	appsCommand.AddCommand(appsListCommand, appsCreateCommand, appsTokenCommand)
 
 	environmentsCommand := &cobra.Command{
 		Use:   "environment",
@@ -246,6 +272,8 @@ func commands() *cobratree.Tree {
 	cobratree.ResultFields(usersListCommand, "count", "rows", NextField)
 	cobratree.ResultFields(appsListCommand, "count", "rows", NextField)
 	cobratree.ResultFields(appsCreateCommand, "id", "name", "type", "clientId", "clientSecret", "secretFile", NextField)
+	cobratree.ResultFields(appsTokenCreateCommand, "app", "environment", "issuer", "resource", "expiresAt", "scope",
+		"token", NextField)
 	cobratree.ResultFields(environmentsListCommand, "count", "rows", NextField)
 	cobratree.ResultFields(environmentsDeployCommand, "environment", "scope", "dryRun", "recorded", "version",
 		"changes", NextField)
@@ -257,6 +285,7 @@ func commands() *cobratree.Tree {
 		Handle(usersListCommand, usersList).
 		Handle(appsListCommand, appsList).
 		Handle(appsCreateCommand, appsCreate(appsCreateCommand, &appFlags)).
+		Handle(appsTokenCreateCommand, appsToken(appsTokenCreateCommand, &tokenFlags)).
 		Handle(environmentsListCommand, environmentsList(&environmentListFlagsValue)).
 		Handle(environmentsDeployCommand, environmentsDeploy(environmentsDeployCommand, &deployFlags)).
 		Handle(resourceServersListCommand, resourceServersList).
