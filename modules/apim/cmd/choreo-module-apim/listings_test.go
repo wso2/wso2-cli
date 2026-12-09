@@ -143,3 +143,46 @@ func TestGatewayApisListReadsTheGatewayRecordNotTheControlPlane(t *testing.T) {
 		t.Fatalf("the listing does not report the deployment state:\n%s", rendered(outcome))
 	}
 }
+
+func TestGatewayListReportsEachGatewayWithItsEndpoints(t *testing.T) {
+	stub := newPlatformStub(t, map[string]string{
+		"/api/v0.9/gateways": `{"count":2,"list":[
+			{"id":"development-default","displayName":"Default","isActive":true,
+				"endpoints":["https://dev.gw.example"]},
+			{"id":"edge","name":"edge","displayName":"Edge","isActive":false,
+				"endpoints":["https://a.example","https://b.example"]}]}`,
+	})
+	outcome := testkit.Run(context.Background(), moduleOptions(), commands().Commands(), testkit.Invocation{
+		Command: []string{"gateway", "list"},
+		Context: module.Context{Name: "c1", Endpoint: stub.URL},
+		Access:  &testkit.Access{Token: "control-plane-token"},
+	})
+	if outcome.Err != nil || outcome.Problem != nil {
+		t.Fatalf("gateway list failed: err=%v problem=%v", outcome.Err, outcome.Problem)
+	}
+	if outcome.Result.Schema != GatewaysSchema {
+		t.Errorf("schema = %q, want %q", outcome.Result.Schema, GatewaysSchema)
+	}
+	out := rendered(outcome)
+	for _, want := range []string{"count=2", "development-default\t\tDefault\ttrue\thttps://dev.gw.example",
+		"edge\tedge\tEdge\tfalse\thttps://a.example,https://b.example"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the listing does not carry %q:\n%s", want, out)
+		}
+	}
+	if stub.presented != "Bearer control-plane-token" {
+		t.Errorf("the control plane was called with %q", stub.presented)
+	}
+}
+
+func TestGatewayListSurfacesARefusalAsTheRepoProblemShape(t *testing.T) {
+	stub := newPlatformStub(t, map[string]string{})
+	outcome := testkit.Run(context.Background(), moduleOptions(), commands().Commands(), testkit.Invocation{
+		Command: []string{"gateway", "list"},
+		Context: module.Context{Name: "c1", Endpoint: stub.URL},
+		Access:  &testkit.Access{Token: "control-plane-token"},
+	})
+	if outcome.Problem == nil || outcome.Problem.Code != "apim.call_failed" {
+		t.Fatalf("a 404 was not reported as apim.call_failed: %+v", outcome.Problem)
+	}
+}
