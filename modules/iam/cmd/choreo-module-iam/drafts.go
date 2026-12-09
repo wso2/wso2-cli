@@ -34,6 +34,15 @@ var (
 	draftPolls        = 30
 )
 
+// draftDeadline is what a command that waits for the draft declares to the
+// shell in place of its 30-second default: the reads, each a dry run, can
+// outlast that.
+const draftDeadline = 3 * time.Minute
+
+// draftWaitLimit keeps the reads well inside draftDeadline however slow each
+// dry run is.
+var draftWaitLimit = 90 * time.Second
+
 // draftProbe reads what the latest configuration version would change for one
 // resource, through a dry run of the project's first environment.
 type draftProbe struct {
@@ -95,12 +104,13 @@ func (p *draftProbe) await(ctx context.Context, id, what string, done func(strin
 	if p == nil {
 		return
 	}
+	start := time.Now()
 	for read := 1; ; read++ {
 		now, err := p.state(ctx, id)
 		if err == nil && done(now) {
 			return
 		}
-		if read == draftPolls {
+		if read == draftPolls || time.Since(start) > draftWaitLimit {
 			fmt.Fprintln(os.Stderr, "The IAM draft does not show "+what+" yet; check with choreo iam "+
 				"environment deploy --dry-run --project "+p.project+" before deploying.")
 			return

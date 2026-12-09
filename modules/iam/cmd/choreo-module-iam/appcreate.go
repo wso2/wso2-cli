@@ -110,8 +110,6 @@ func appsCreate(command *cobra.Command, flags *appCreateFlags) module.Handler {
 		if err := client.Post(ctx, "/applications", body, &created); err != nil {
 			return result.Result{}, callFailed(err, "create the application", request.Context.Endpoint)
 		}
-		newDraftProbe(ctx, client, project, request.Context.Endpoint).
-			await(ctx, created.ID, "the application "+name, shown)
 		clientID, secret := "", ""
 		if len(created.InboundAuthConfig) > 0 {
 			clientID = created.InboundAuthConfig[0].Config.ClientID
@@ -139,6 +137,9 @@ func appsCreate(command *cobra.Command, flags *appCreateFlags) module.Handler {
 			fmt.Fprintln(os.Stderr, appSecretNote)
 			report = report.With("clientSecret", "Client secret", secret)
 		}
+		// After the secret is written, so a wait the shell cuts short loses no secret.
+		newDraftProbe(ctx, client, project, request.Context.Endpoint).
+			await(ctx, created.ID, "the application "+name, shown)
 		return report.With(NextField, "Next",
 			"Deploy it with choreo iam environment deploy, then mint a token with choreo iam app token create "+
 				name+" --resource <identifier> --client-secret-file <file>."), nil

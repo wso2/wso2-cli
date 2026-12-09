@@ -224,3 +224,20 @@ func TestEnvironmentDeployOfOnlyDeletionsPointsAtTheProjectNotAToken(t *testing.
 	}
 	assertEndsWithNext(t, outcome)
 }
+
+func TestEveryCommandThatWaitsForTheDraftDeclaresMoreThanTheShellsDefault(t *testing.T) {
+	waits := map[string]bool{"app create": true, "app delete": true, "resource-server delete": true,
+		"environment deploy": true}
+	for _, command := range commands().Declare().Commands {
+		path := strings.Join(command.Path, " ")
+		if waits[path] {
+			if command.TimeoutSeconds < int(draftDeadline.Seconds()) {
+				t.Errorf("%s declares %ds, want %s", path, command.TimeoutSeconds, draftDeadline)
+			}
+			delete(waits, path)
+		}
+	}
+	if len(waits) != 0 {
+		t.Fatalf("not declared: %v", waits)
+	}
+}

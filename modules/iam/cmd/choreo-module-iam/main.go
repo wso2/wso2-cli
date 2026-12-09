@@ -284,6 +284,10 @@ func commands() *cobratree.Tree {
 	// The JSON members each result carries, declared so that choreo help
 	// --output json can say what a command answers before it is run. A
 	// listing's rows are one member, "rows", holding its columns.
+	for _, waits := range []*cobra.Command{appsCreateCommand, appsDeleteCommand, resourceServersDeleteCommand,
+		environmentsDeployCommand} {
+		cobratree.WithTimeout(waits, draftDeadline)
+	}
 	cobratree.ResultFields(statusCommand, "namespace", "version", "endpoint", NextField)
 	cobratree.ResultFields(usersListCommand, "count", "rows", NextField)
 	cobratree.ResultFields(appsListCommand, "count", "rows", NextField)

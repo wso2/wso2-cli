@@ -347,13 +347,14 @@ func environmentsDeploy(command *cobra.Command, flags *environmentDeployFlags) m
 // names is not in the draft yet, since a resource deleted moments ago only
 // shows there a few seconds later.
 func awaitSharedChanges(ctx context.Context, probe *draftProbe, names []string) (applyResult, error) {
+	start := time.Now()
 	for read := 1; ; read++ {
 		dry, err := probe.dryRun(ctx)
 		if err != nil {
 			return dry, err
 		}
 		missing := absentShared(dry, names)
-		if len(missing) == 0 || read == draftPolls {
+		if len(missing) == 0 || read == draftPolls || time.Since(start) > draftWaitLimit {
 			return dry, nil
 		}
 		if read == 1 {
