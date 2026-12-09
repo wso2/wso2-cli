@@ -20,6 +20,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/wso2/wso2-cli/sdk/module"
@@ -79,5 +80,23 @@ func TestUsersListReportsEveryUserTheDeploymentReturns(t *testing.T) {
 	}
 	if outcome.Result.Schema != UsersSchema {
 		t.Errorf("schema = %q, want %q", outcome.Result.Schema, UsersSchema)
+	}
+}
+
+func TestUsersListReadsAUserWhoseAttributesAreNotAllStrings(t *testing.T) {
+	stub := newThunderStub(t, map[string]string{
+		"/users": `{"totalResults":1,"users":[{"id":"u-1","type":"Person",
+			"attributes":{"username":"admin","email":"admin@example.test","age":42,"roles":["a"]}}]}`,
+	})
+	outcome := testkit.Run(context.Background(), moduleOptions(), commands().Commands(), testkit.Invocation{
+		Command: []string{"user", "list"},
+		Context: module.Context{Name: "c1", Endpoint: stub.URL},
+		Access:  &testkit.Access{Token: "brokered-token"},
+	})
+	if outcome.Err != nil || outcome.Problem != nil {
+		t.Fatalf("user list failed: err=%v problem=%v", outcome.Err, outcome.Problem)
+	}
+	if out := renderFields(outcome); !strings.Contains(out, "admin\tadmin@example.test\tu-1") {
+		t.Fatalf("the listing was\n%s", out)
 	}
 }

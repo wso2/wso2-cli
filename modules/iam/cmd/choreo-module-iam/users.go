@@ -31,9 +31,9 @@ const UsersSchema = "iam.users/v1"
 // on the deployment, so they are read as a map rather than as named members: a
 // deployment that adds one must not make this module stop reading the rest.
 type user struct {
-	ID         string            `json:"id"`
-	Type       string            `json:"type"`
-	Attributes map[string]string `json:"attributes"`
+	ID         string         `json:"id"`
+	Type       string         `json:"type"`
+	Attributes map[string]any `json:"attributes"`
 }
 
 type userListing struct {
@@ -60,13 +60,13 @@ func usersList(ctx context.Context, request module.Request) (result.Result, erro
 		// The username is the display attribute ThunderID's Person type
 		// declares, and the one an administrator recognizes; the id is what
 		// every other command takes, so both are reported.
-		report = report.WithRow(attributeOr(u, "username", u.ID), u.Attributes["email"], u.ID)
+		report = report.WithRow(attributeOr(u, "username", u.ID), attributeOr(u, "email", ""), u.ID)
 	}
 	return report.With(NextField, "Next", usersNext(listing)), nil
 }
 
 func attributeOr(u user, name, fallback string) string {
-	if value := u.Attributes[name]; value != "" {
+	if value, ok := u.Attributes[name].(string); ok && value != "" {
 		return value
 	}
 	return fallback
