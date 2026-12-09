@@ -237,7 +237,7 @@ func commands() *cobratree.Tree {
 
 	environmentsCommand := &cobra.Command{
 		Use:   "environment",
-		Short: "Read the environments and deploy the identity configuration to one.",
+		Short: "Read the environments and deploy the IAM configuration to one.",
 		Example: "  choreo iam environment list\n" +
 			"  choreo iam environment deploy development --project <handle>",
 	}
@@ -251,7 +251,7 @@ func commands() *cobratree.Tree {
 		"The project whose pipeline orders the environments. Defaults to the context's project.")
 	environmentsDeployCommand := &cobra.Command{
 		Use:     "deploy [<id>] [--project <handle>] [--shared <name>]... [--include-shared] [--with-dependencies] [--dry-run]",
-		Short:   "Deploy the latest identity configuration to an environment.",
+		Short:   "Deploy the latest IAM configuration to an environment.",
 		Example: "  choreo iam environment deploy development --project <handle>",
 	}
 	var deployFlags environmentDeployFlags
