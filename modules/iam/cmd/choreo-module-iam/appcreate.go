@@ -1,0 +1,147 @@
+// Copyright (c) 2026, WSO2 LLC. (https://www.wso2.com).
+//
+// WSO2 LLC. licenses this file to you under the Apache License,
+// Version 2.0 (the "License"); you may not use this file except
+// in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"strconv"
+
+	"github.com/spf13/cobra"
+
+	"github.com/wso2/wso2-cli/sdk/module"
+	"github.com/wso2/wso2-cli/sdk/result"
+)
+
+// AppSchema identifies the semantic shape of one created application.
+const AppSchema = "iam.app/v1"
+
+// appCreateFlags are what "choreo iam app create" was asked for.
+type appCreateFlags struct {
+	description string
+	ou          string
+	project     string
+	secretFile  string
+}
+
+type createdApplication struct {
+	ID                string `json:"id"`
+	Name              string `json:"name"`
+	Type              string `json:"type"`
+	InboundAuthConfig []struct {
+		Config struct {
+			ClientID     string `json:"clientId"`
+			ClientSecret string `json:"clientSecret"`
+		} `json:"config"`
+	} `json:"inboundAuthConfig"`
+}
+
+// appSecretNote is said on standard error whenever a client secret is shown,
+// because the deployment hands it out once.
+const appSecretNote = "The client secret is shown this once and stored nowhere by this shell; " +
+	"keep it where your service reads its secrets."
+
+// appsCreate answers "choreo iam app create <name>": a backend application
+// that authenticates as itself with the client-credentials grant.
+func appsCreate(command *cobra.Command, flags *appCreateFlags) module.Handler {
+	return func(ctx context.Context, request module.Request) (result.Result, error) {
+		positional := command.Flags().Args()
+		if len(positional) != 1 {
+			return result.Result{}, appUsageProblem("choreo iam app create takes one name, and was given " +
+				strconv.Itoa(len(positional)))
+		}
+		name := positional[0]
+		if flags.secretFile != "" {
+			if _, err := os.Stat(flags.secretFile); err == nil {
+				return result.Result{}, appUsageProblem("--secret-file " + flags.secretFile +
+					" already exists; name a file that does not, so no secret is overwritten")
+			}
+		}
+		client, err := clientFor(ctx, request)
+		if err != nil {
+			return result.Result{}, err
+		}
+		// A project is a root organization unit named by the project's
+		// handle, so a project's application is created in that unit.
+		ou := flags.ou
+		if ou == "" {
+			ou = flags.project
+		}
+		if ou == "" {
+			ou = request.Context.Project
+		}
+		ouID, err := resolveOrganizationUnitID(ctx, client, ou, request.Context.Endpoint)
+		if err != nil {
+			return result.Result{}, err
+		}
+		body := map[string]any{
+			"name": name, "type": "m2m", "ouId": ouID,
+			"isRegistrationFlowEnabled": false, "isRecoveryFlowEnabled": false,
+			"inboundAuthConfig": []map[string]any{{
+				"type": "oauth2",
+				"config": map[string]any{
+					"grantTypes":              []string{"client_credentials"},
+					"tokenEndpointAuthMethod": "client_secret_basic",
+					"publicClient":            false,
+				},
+			}},
+		}
+		if flags.description != "" {
+			body["description"] = flags.description
+		}
+		var created createdApplication
+		if err := client.Post(ctx, "/applications", body, &created); err != nil {
+			return result.Result{}, callFailed(err, "create the application", request.Context.Endpoint)
+		}
+		clientID, secret := "", ""
+		if len(created.InboundAuthConfig) > 0 {
+			clientID = created.InboundAuthConfig[0].Config.ClientID
+			secret = created.InboundAuthConfig[0].Config.ClientSecret
+		}
+		report := result.New(AppSchema).
+			With("id", "ID", created.ID).
+			With("name", "Name", created.Name).
+			With("type", "Type", created.Type).
+			With("clientId", "Client ID", clientID)
+		switch {
+		case secret == "":
+			report = report.With("clientSecret", "Client secret", "-")
+		case flags.secretFile != "":
+			if err := os.WriteFile(flags.secretFile, []byte(secret+"\n"), 0o600); err != nil {
+				// The application exists and its secret is shown nowhere
+				// else, so it is shown here rather than lost.
+				fmt.Fprintln(os.Stderr, appSecretNote)
+				return report.With("clientSecret", "Client secret", secret).
+					With(NextField, "Next", "The secret could not be written to "+flags.secretFile+
+						" ("+err.Error()+"), so it is shown above instead."), nil
+			}
+			report = report.With("secretFile", "Secret file", flags.secretFile)
+		default:
+			fmt.Fprintln(os.Stderr, appSecretNote)
+			report = report.With("clientSecret", "Client secret", secret)
+		}
+		return report.With(NextField, "Next",
+			"Deploy it with choreo iam environment deploy, then mint a token with choreo iam app token create "+
+				name+" --resource <identifier> --client-secret-file <file>."), nil
+	}
+}
+
+func appUsageProblem(message string) error {
+	return usageProblemWith(message,
+		"Run choreo iam app create <name> [--project <handle> | --ou <id-or-handle>] [--secret-file <file>].")
+}

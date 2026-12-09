@@ -118,7 +118,7 @@ func commands() *cobratree.Tree {
 	// required, which the shell shows and the SDK enforces.
 	root := &cobra.Command{
 		Use:     Namespace,
-		Short:   "Work with WSO2 Identity Platform: users, apps, and resource servers.",
+		Short:   "Work with WSO2 Identity Platform: users, apps, resource servers and environments.",
 		Example: "  choreo iam user list",
 	}
 	statusCommand := &cobra.Command{
@@ -184,18 +184,60 @@ func commands() *cobratree.Tree {
 		resourceServersDeleteCommand)
 
 	appsCommand := &cobra.Command{
-		Use:     "app",
-		Short:   "Read the applications this deployment registers.",
-		Example: "  choreo iam app list",
+		Use:   "app",
+		Short: "Read and create the applications this deployment registers.",
+		Example: "  choreo iam app list\n" +
+			"  choreo iam app create <name> --secret-file <file>",
 	}
 	appsListCommand := &cobra.Command{
 		Use:     "list",
 		Short:   "List the applications the deployment records.",
 		Example: "  choreo iam app list",
 	}
-	appsCommand.AddCommand(appsListCommand)
+	appsCreateCommand := &cobra.Command{
+		Use:     "create <name> [--project <handle> | --ou <id-or-handle>] [--secret-file <file>]",
+		Short:   "Create a backend application that authenticates as itself with the client-credentials grant.",
+		Example: "  choreo iam app create <name> --project <handle> --secret-file <file>",
+	}
+	var appFlags appCreateFlags
+	appsCreateCommand.Flags().StringVar(&appFlags.description, "description", "", "What this application is for.")
+	appsCreateCommand.Flags().StringVar(&appFlags.project, "project", "",
+		"The project to create it in, by handle. Defaults to the context's project.")
+	appsCreateCommand.Flags().StringVar(&appFlags.ou, "ou", "",
+		"The organization unit that owns it, by id or handle, in place of --project.")
+	appsCreateCommand.Flags().StringVar(&appFlags.secretFile, "secret-file", "",
+		"Write the client secret to this new file (mode 0600) instead of showing it.")
+	appsCommand.AddCommand(appsListCommand, appsCreateCommand)
 
-	root.AddCommand(statusCommand, usersCommand, appsCommand, resourceServersCommand)
+	environmentsCommand := &cobra.Command{
+		Use:   "environment",
+		Short: "Read the environments and deploy the identity configuration to one.",
+		Example: "  choreo iam environment list\n" +
+			"  choreo iam environment deploy development --project <handle>",
+	}
+	environmentsListCommand := &cobra.Command{
+		Use:     "list [--project <handle>]",
+		Short:   "List the environments in promotion order, with what each runs and its issuer.",
+		Example: "  choreo iam environment list",
+	}
+	var environmentListFlagsValue environmentListFlags
+	environmentsListCommand.Flags().StringVar(&environmentListFlagsValue.project, "project", "",
+		"The project whose pipeline orders the environments. Defaults to the context's project.")
+	environmentsDeployCommand := &cobra.Command{
+		Use:     "deploy [<id>] [--project <handle> | --include-shared] [--dry-run]",
+		Short:   "Deploy the latest identity configuration to an environment.",
+		Example: "  choreo iam environment deploy development --project <handle>",
+	}
+	var deployFlags environmentDeployFlags
+	environmentsDeployCommand.Flags().StringVar(&deployFlags.project, "project", "",
+		"The project whose changes to deploy. Defaults to the context's project.")
+	environmentsDeployCommand.Flags().BoolVar(&deployFlags.includeShared, "include-shared", false,
+		"Deploy every pending change of the organization, not one project's.")
+	environmentsDeployCommand.Flags().BoolVar(&deployFlags.dryRun, "dry-run", false,
+		"Report what the deploy would change and apply nothing.")
+	environmentsCommand.AddCommand(environmentsListCommand, environmentsDeployCommand)
+
+	root.AddCommand(statusCommand, usersCommand, appsCommand, resourceServersCommand, environmentsCommand)
 
 	// The JSON members each result carries, declared so that choreo help
 	// --output json can say what a command answers before it is run. A
@@ -203,6 +245,10 @@ func commands() *cobratree.Tree {
 	cobratree.ResultFields(statusCommand, "namespace", "version", "endpoint", NextField)
 	cobratree.ResultFields(usersListCommand, "count", "rows", NextField)
 	cobratree.ResultFields(appsListCommand, "count", "rows", NextField)
+	cobratree.ResultFields(appsCreateCommand, "id", "name", "type", "clientId", "clientSecret", "secretFile", NextField)
+	cobratree.ResultFields(environmentsListCommand, "count", "rows", NextField)
+	cobratree.ResultFields(environmentsDeployCommand, "environment", "scope", "dryRun", "recorded", "version",
+		"changes", NextField)
 	cobratree.ResultFields(resourceServersListCommand, "count", "rows", NextField)
 	cobratree.ResultFields(resourceServersCreateCommand, "id", "name", "identifier", "permissions", NextField)
 
@@ -210,6 +256,9 @@ func commands() *cobratree.Tree {
 		Handle(statusCommand, status).
 		Handle(usersListCommand, usersList).
 		Handle(appsListCommand, appsList).
+		Handle(appsCreateCommand, appsCreate(appsCreateCommand, &appFlags)).
+		Handle(environmentsListCommand, environmentsList(&environmentListFlagsValue)).
+		Handle(environmentsDeployCommand, environmentsDeploy(environmentsDeployCommand, &deployFlags)).
 		Handle(resourceServersListCommand, resourceServersList).
 		Handle(resourceServersCreateCommand, resourceServersCreate(resourceServersCreateCommand, &createFlags)).
 		Handle(resourceServersDeleteCommand, resourceServersDelete(resourceServersDeleteCommand, &deleteFlags))

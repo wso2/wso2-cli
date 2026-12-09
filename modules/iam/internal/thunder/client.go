@@ -145,12 +145,19 @@ func failure(status int, body []byte) error {
 		Message     json.RawMessage   `json:"message"`
 		Description json.RawMessage   `json:"description"`
 		Errors      map[string]string `json:"errors"`
+		// org-mgt-service, which serves the environments beside ThunderID's
+		// routes, states its own refusals as {"error": "<message>"}.
+		Error string `json:"error"`
 	}
 	_ = json.Unmarshal(body, &stated)
+	message := readMessage(stated.Message)
+	if message == "" {
+		message = stated.Error
+	}
 	return Failure{
 		Status:      status,
 		Code:        stated.Code,
-		Message:     readMessage(stated.Message),
+		Message:     message,
 		Description: readMessage(stated.Description),
 		FieldErrors: stated.Errors,
 	}

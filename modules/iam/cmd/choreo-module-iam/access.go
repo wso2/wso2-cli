@@ -122,9 +122,14 @@ func refusalMessage(refusal thunder.Failure) string {
 // category is what puts it in the shell's usage class, so it exits 64 like
 // every other mistyped command rather than reading as a deployment failure.
 func usageProblem(message string) error {
-	return problem.New(problem.CategoryUsage, "iam.invalid_argument", message).
-		WithRecovery("Run choreo iam resource-server create <name> --identifier <uri> " +
-			"[--ou <id-or-handle>] [--permission <handle>]... [--description <text>].")
+	return usageProblemWith(message, "Run choreo iam resource-server create <name> --identifier <uri> "+
+		"[--ou <id-or-handle>] [--permission <handle>]... [--description <text>].")
+}
+
+// usageProblemWith refuses a command line, naming how to run the command
+// that was refused.
+func usageProblemWith(message, recovery string) error {
+	return problem.New(problem.CategoryUsage, "iam.invalid_argument", message).WithRecovery(recovery)
 }
 
 // moduleProblem builds this module's typed failure. The shell renders it; the
