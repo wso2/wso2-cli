@@ -264,3 +264,26 @@ func TestApisDeleteRightAfterAnUndeployTreatsTheLaggingDeploymentAsUndeployed(t 
 		t.Fatalf("api delete stopped at an inactive deployment: err=%v problem=%v", outcome.Err, outcome.Problem)
 	}
 }
+
+func TestApisDeployDeclaresTheShellsCeilingSoWaitIsNotCutShort(t *testing.T) {
+	for _, command := range commands().Declare().Commands {
+		if strings.Join(command.Path, " ") == "api deploy" {
+			if command.TimeoutSeconds != int(deployDeadline.Seconds()) {
+				t.Fatalf("api deploy declares %ds, want %s", command.TimeoutSeconds, deployDeadline)
+			}
+			return
+		}
+	}
+	t.Fatal("api deploy is not declared")
+}
+
+func TestApisDeployWaitRefusesATimeoutPastTheDeclaredDeadline(t *testing.T) {
+	var posted string
+	var calls []string
+	server := pipelineServer(t, `{"list":[{"environment":"development","gateways":[
+		{"gatewayId":"dev-default","isDefault":true}]}]}`, &posted, &calls)
+	outcome := runDeploy(server, "hello-api", "--wait", "--wait-timeout", "26m")
+	if outcome.Problem == nil || outcome.Problem.Code != "apim.invalid_argument" || posted != "" {
+		t.Fatalf("problem %+v, posted %q", outcome.Problem, posted)
+	}
+}

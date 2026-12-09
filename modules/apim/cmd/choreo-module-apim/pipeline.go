@@ -93,9 +93,9 @@ func readPipeline(ctx context.Context, client platform.Client, projectID, apiID 
 // named the deployment prepares one from the API as it stands.
 func deployThroughPipeline(ctx context.Context, client platform.Client, request module.Request,
 	api deployedAPI, stages []pipelineStage, flags apisDeployFlags) (result.Result, error) {
-	if flags.wait && flags.waitTimeout <= 0 {
-		return result.Result{}, usageProblem("--wait-timeout must be longer than zero",
-			"Run choreo apim api deploy "+api.ID+" --wait --wait-timeout 3m.")
+	if flags.wait && (flags.waitTimeout <= 0 || flags.waitTimeout > maxWaitTimeout) {
+		return result.Result{}, usageProblem("--wait-timeout must be longer than zero and at most "+
+			maxWaitTimeout.String(), "Run choreo apim api deploy "+api.ID+" --wait --wait-timeout 3m.")
 	}
 	stage, err := chooseStage(stages, flags.environment, api.ID)
 	if err != nil {
@@ -224,6 +224,14 @@ func chooseGateway(stage pipelineStage, gatewayID, apiID string) (string, error)
 		"Run choreo apim api deploy "+apiID+" --env "+stage.Environment+" --gateway-id <gateway-id>, one of: "+
 			strings.Join(ids, ", ")+".")
 }
+
+// deployDeadline is what api deploy declares to the shell in place of its
+// 30-second default, which --wait outlasts; it is the shell's ceiling.
+// maxWaitTimeout leaves room inside it for the deploy's own calls.
+const (
+	deployDeadline = 30 * time.Minute
+	maxWaitTimeout = 25 * time.Minute
+)
 
 // waitPollInterval is how often --wait reads the deployments again.
 var waitPollInterval = 3 * time.Second

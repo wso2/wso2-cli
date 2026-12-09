@@ -219,6 +219,7 @@ func commands() *cobratree.Tree {
 		"Wait until every gateway deployed to reports the API deployed.")
 	apisDeployCommand.Flags().DurationVar(&deployFlags.waitTimeout, "wait-timeout", 3*time.Minute,
 		"How long --wait waits.")
+	cobratree.WithTimeout(apisDeployCommand, deployDeadline)
 	apisCommand.AddCommand(apisDeployCommand)
 
 	apisUndeployCommand := &cobra.Command{
