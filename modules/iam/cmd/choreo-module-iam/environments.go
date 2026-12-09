@@ -300,8 +300,11 @@ func environmentsDeploy(command *cobra.Command, flags *environmentDeployFlags) m
 		apply := applyRequest{Version: "latest", Project: project}
 		for _, c := range selected {
 			if c.Key == "" {
-				apply.Selection = nil
-				break
+				return result.Result{}, moduleProblem("iam.change_without_key",
+					"the dry run lists "+c.ResourceType+" "+c.Name+" ("+c.Change+") with no key, so the deploy "+
+						"cannot be held to what it previewed; nothing was applied",
+					"Run "+rerun+" --dry-run to see the changes, then deploy from the console's \"Deploy to "+
+						target.Name+"\".")
 			}
 			apply.Selection = append(apply.Selection, c.Key)
 		}

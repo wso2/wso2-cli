@@ -398,3 +398,15 @@ func TestEnvironmentDeployAppliesOnlyWhatItsDryRunPreviewed(t *testing.T) {
 		t.Fatalf("the apply was\n%s\nwant\n%s", stub.calls[2], want)
 	}
 }
+
+func TestEnvironmentDeployRefusesAPreviewedChangeWithNoKeyAndAppliesNothing(t *testing.T) {
+	stub := newOrgMgtStub(t, twoEnvironments)
+	stub.dryRun = `{"dryRun":true,"diff":{"changes":[
+		{"key":"application/a-1","id":"a-1","name":"hello","change":"added","section":"project"},
+		{"id":"a-2","name":"keyless","resourceType":"application","change":"added","section":"project"}]}}`
+	outcome := runApps(stub.URL, "shop", []string{"environment", "deploy"})
+	if outcome.Problem == nil || outcome.Problem.Code != "iam.change_without_key" ||
+		!strings.Contains(outcome.Problem.Message, "application keyless (added)") || len(stub.calls) != 2 {
+		t.Fatalf("problem %+v after %v", outcome.Problem, stub.calls)
+	}
+}
