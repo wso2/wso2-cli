@@ -337,6 +337,11 @@ func environmentsDeploy(command *cobra.Command, flags *environmentDeployFlags) m
 		if applied.Queued {
 			next = "Another deploy was running; this one is applied when it finishes. " +
 				"choreo iam environment list shows what the environment runs."
+			if onlyDeletions(selected) {
+				next = "Another deploy was running; these deletions are applied when it finishes. Wait until " +
+					"choreo iam environment list shows " + target.ID + " running " + orDash(applied.Diff.ToVersion) +
+					" before you run choreo project delete " + project + "."
+			}
 		}
 		return applyReport(target, project, applied.Recorded, false, applied.Diff.ToVersion, selected).
 			With(NextField, "Next", next), nil

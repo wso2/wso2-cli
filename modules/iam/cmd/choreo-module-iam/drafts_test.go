@@ -187,6 +187,10 @@ func TestResourceServerDeleteWaitsForTheDraftOfTheNamedProject(t *testing.T) {
 		draft.dryRuns != 3 {
 		t.Fatalf("problem %+v after %v", outcome.Problem, draft.calls)
 	}
+	if out := renderFields(outcome); !strings.Contains(out, "until the deletion is deployed: run choreo iam "+
+		"environment deploy --shared \"Hello API\"") {
+		t.Fatalf("the result was\n%s", out)
+	}
 }
 
 func TestEnvironmentDeployWaitsForASharedChangeItNamesToReachTheDraft(t *testing.T) {
@@ -240,4 +244,31 @@ func TestEveryCommandThatWaitsForTheDraftDeclaresMoreThanTheShellsDefault(t *tes
 	if len(waits) != 0 {
 		t.Fatalf("not declared: %v", waits)
 	}
+}
+
+func TestAQueuedDeletionOnlyDeploySaysToWaitBeforeDeletingTheProject(t *testing.T) {
+	draft := newLaggingDraft(t, 0, "", appChange("deleted"))
+	draft.Config.Handler = queueApplies(draft.Config.Handler)
+	outcome := runApps(draft.URL, "shop", []string{"environment", "deploy"})
+	if outcome.Err != nil || outcome.Problem != nil {
+		t.Fatalf("deploy failed: err=%v problem=%v", outcome.Err, outcome.Problem)
+	}
+	out := renderFields(outcome)
+	if !strings.Contains(out, "Wait until choreo iam environment list shows development running v2 before") {
+		t.Fatalf("the result was\n%s", out)
+	}
+}
+
+// queueApplies answers a real apply as WSO2 Cloud does while another deploy runs.
+func queueApplies(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if strings.HasSuffix(r.URL.Path, "/apply") && !strings.Contains(string(body), `"dryRun":true`) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"queued":true,"diff":{"toVersion":"v2"}}`))
+			return
+		}
+		r.Body = io.NopCloser(strings.NewReader(string(body)))
+		next.ServeHTTP(w, r)
+	})
 }

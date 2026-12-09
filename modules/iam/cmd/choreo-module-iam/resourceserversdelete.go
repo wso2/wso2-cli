@@ -20,6 +20,7 @@ import (
 	"context"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -123,8 +124,9 @@ func resourceServersDelete(command *cobra.Command, flags *resourceServerDeleteFl
 			With("identifier", "Identifier", found.Identifier).
 			With("permissions", "Permissions deleted", strconv.Itoa(len(resources.Resources))).
 			With(NextField, "Next",
-				"Tokens are no longer minted for "+found.Identifier+"; an API naming it as its "+
-					"jwt-auth audience stops accepting new ones."), nil
+				"Where the deployment has environments (WSO2 Cloud), they keep minting tokens for "+
+					found.Identifier+" until the deletion is deployed: run choreo iam environment deploy --shared "+
+					shellWord(found.Name)+". Elsewhere no new token is minted for it."), nil
 	}
 }
 
@@ -133,4 +135,11 @@ func resourceServersDelete(command *cobra.Command, flags *resourceServerDeleteFl
 // command.
 func deleteUsageProblem(message, recovery string) error {
 	return problem.New(problem.CategoryUsage, "iam.invalid_argument", message).WithRecovery(recovery)
+}
+
+func shellWord(word string) string {
+	if strings.ContainsAny(word, " \t'\"") {
+		return strconv.Quote(word)
+	}
+	return word
 }
