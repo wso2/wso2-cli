@@ -17,52 +17,33 @@
 // Package skill holds the choreo-cli skill this binary installs into a
 // coding agent, and the record of where that copy came from.
 //
-// The skill is edited only in wso2/agent-skills. make sync-skill copies it from
-// a pinned commit into embedded/, and writes embedded/source.json with the
-// commit and the copy's hash. A test fails when the files and the hash
-// disagree, so the copy is never edited by hand. See ADR 0031.
+// The skill is edited only in wso2/agent-skills. Only embedded/source.json is
+// committed: the pinned commit and the copy's hash. make embedded-skill fetches
+// the skill at that commit into embedded/choreo-cli, which git ignores, and
+// every make build target runs it first. A test fails when the files and the
+// hash disagree. See ADR 0031.
 package skill
 
 import (
-	"crypto/sha256"
 	"embed"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"io/fs"
-	"path"
-	"sort"
 	"sync"
+
+	"github.com/wso2/wso2-cli/internal/skill/skillfiles"
 )
 
 // Name is the skill's name: its folder in every coding agent's skills
 // directory, and the name its SKILL.md declares.
-const Name = "choreo-cli"
+const Name = skillfiles.Name
 
 //go:embed all:embedded/choreo-cli embedded/source.json
 var embedded embed.FS
 
 // Source is where the embedded copy came from, as embedded/source.json
 // records it.
-type Source struct {
-	// Repository is the repository the skill was copied from.
-	Repository string `json:"repository"`
-	// Commit is the full commit the copy was taken at.
-	Commit string `json:"commit"`
-	// Path is the skill's folder in that repository.
-	Path string `json:"path"`
-	// Hash is Hash over the copied files.
-	Hash string `json:"hash"`
-}
-
-// ShortCommit is the commit as a person reads it.
-func (s Source) ShortCommit() string {
-	if len(s.Commit) > 7 {
-		return s.Commit[:7]
-	}
-	return s.Commit
-}
+type Source = skillfiles.Source
 
 // Files is the skill folder's contents, rooted at the folder itself.
 func Files() fs.FS {
@@ -96,45 +77,8 @@ func EmbeddedHash() (string, error) {
 	return embeddedHash()
 }
 
-// Hash is the SHA-256 of a manifest of the folder's regular files: one
-// "<sha256>  <path>" line per file, sorted by slash-separated path, as
-// sha256sum writes them. Anything other than a regular file or a directory,
-// such as a link, makes the folder unhashable, so it never matches.
+// Hash is the SHA-256 of a manifest of the folder's regular files. See
+// skillfiles.Hash.
 func Hash(folder fs.FS) (string, error) {
-	var paths []string
-	err := fs.WalkDir(folder, ".", func(name string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		switch {
-		case entry.IsDir():
-			return nil
-		case entry.Type().IsRegular():
-			paths = append(paths, name)
-			return nil
-		default:
-			return fmt.Errorf("skill: %s is not a regular file", path.Clean(name))
-		}
-	})
-	if err != nil {
-		return "", err
-	}
-	sort.Strings(paths)
-	manifest := sha256.New()
-	for _, name := range paths {
-		file, err := folder.Open(name)
-		if err != nil {
-			return "", err
-		}
-		sum := sha256.New()
-		_, err = io.Copy(sum, file)
-		if closeErr := file.Close(); err == nil {
-			err = closeErr
-		}
-		if err != nil {
-			return "", err
-		}
-		_, _ = fmt.Fprintf(manifest, "%s  %s\n", hex.EncodeToString(sum.Sum(nil)), name)
-	}
-	return hex.EncodeToString(manifest.Sum(nil)), nil
+	return skillfiles.Hash(folder)
 }

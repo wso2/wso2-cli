@@ -93,8 +93,9 @@ help:
 	@echo '  make smoke-build          Compile the live runs without executing them.'
 	@echo '  make release-check        Validate the release configuration.'
 	@echo '  make release-snapshot     Build every release artifact into dist/, publishing nothing.'
-	@echo '  make sync-skill [SKILL_COMMIT=<commit>]'
-	@echo '                           Copy the choreo-cli skill from wso2/agent-skills at a pinned commit.'
+	@echo '  make embedded-skill       Fetch the choreo-cli skill at the commit source.json pins (git ignores it).'
+	@echo '  make sync-skill SKILL_COMMIT=<commit>'
+	@echo '                           Pin the choreo-cli skill to another wso2/agent-skills commit.'
 	@echo ''
 	@echo 'Working on one product module:'
 	@echo '  make new-module NAMESPACE=<namespace>    Create modules/<namespace>, ready to build.'
@@ -191,7 +192,7 @@ export CLI_NAME
 build: build-shell
 
 .PHONY: build-shell
-build-shell:
+build-shell: embedded-skill
 	@mkdir -p bin
 	$(GO) build -ldflags \
 		"-X github.com/wso2/wso2-cli/internal/version.shellVersion=$(or $(SHELL_VERSION),$(DEFAULT_SHELL_VERSION)) -X github.com/wso2/wso2-cli/internal/output.commandName=$(CLI_NAME)" \
@@ -266,11 +267,11 @@ endif
 TEST_TIMEOUT := 30m
 
 .PHONY: test
-test:
+test: embedded-skill
 	$(GO) test ./... -race -count=1 -timeout $(TEST_TIMEOUT)
 
 .PHONY: vet
-vet:
+vet: embedded-skill
 	$(GO) vet ./...
 	$(GO) vet -tags smoke $(SMOKE_PACKAGE)
 
@@ -278,7 +279,7 @@ vet:
 # them out of the default gate keeps the linter out too, so they are linted by a
 # second invocation that opts into the tag.
 .PHONY: lint
-lint:
+lint: embedded-skill
 	$(GOLANGCI_LINT) run
 	$(GOLANGCI_LINT) run --build-tags=smoke $(SMOKE_PACKAGE)...
 
@@ -290,7 +291,7 @@ hooks:
 	@echo 'Enabled .githooks; git push now runs gofmt, make vet, and make lint first.'
 
 .PHONY: acceptance
-acceptance:
+acceptance: embedded-skill
 	TEST_TIMEOUT=$(TEST_TIMEOUT) ./scripts/acceptance.sh
 
 # Builds every release artifact into dist/ and publishes nothing. This is how a
@@ -299,20 +300,33 @@ acceptance:
 # for the most recent tag in the checkout and reports a -snapshot version from the
 # binary inside; see docs/reference/release-artifacts.md.
 .PHONY: release-snapshot
-release-snapshot:
+release-snapshot: embedded-skill
 	$(GORELEASER) release --snapshot --clean
 
 # The choreo-cli skill the shell installs into coding agents is edited in
-# wso2/agent-skills and copied into internal/skill/embedded from one pinned
-# commit (ADR 0031). Without SKILL_COMMIT the recorded commit is copied again.
-# SKILL_REPOSITORY may name a local clone that holds the commit.
-# internal/skill's tests fail when the copy is edited by hand.
-SKILL_COMMIT ?= $(shell sed -n 's/.*"commit": "\([0-9a-f]*\)".*/\1/p' internal/skill/embedded/source.json)
-SKILL_REPOSITORY ?= https://github.com/wso2/agent-skills.git
+# wso2/agent-skills (ADR 0031). Only internal/skill/embedded/source.json is
+# committed: the pinned commit and the copy's hash. embedded-skill fetches the
+# skill at that commit into internal/skill/embedded/choreo-cli, which git
+# ignores, and does nothing when the folder already matches the hash. Every
+# target that compiles the shell runs it first; a plain go build in a fresh
+# clone fails until it has run once.
+#
+# sync-skill SKILL_COMMIT=<commit> moves the pin. Pin only commits on
+# agent-skills main. SKILL_REPOSITORY may name a local clone that holds the
+# commit.
+SKILL_COMMIT ?=
+SKILL_REPOSITORY ?=
+
+.PHONY: embedded-skill
+embedded-skill:
+	@$(GO) run ./internal/skill/sync $(if $(SKILL_REPOSITORY),-repository '$(SKILL_REPOSITORY)')
 
 .PHONY: sync-skill
 sync-skill:
-	$(GO) run ./internal/skill/sync -commit '$(SKILL_COMMIT)' -repository '$(SKILL_REPOSITORY)'
+ifndef SKILL_COMMIT
+	$(error SKILL_COMMIT is required: make sync-skill SKILL_COMMIT=<full agent-skills commit>)
+endif
+	$(GO) run ./internal/skill/sync -commit '$(SKILL_COMMIT)' $(if $(SKILL_REPOSITORY),-repository '$(SKILL_REPOSITORY)')
 	$(GO) test -count=1 ./internal/skill/
 
 # Checks .goreleaser.yaml without building anything.
@@ -324,14 +338,14 @@ release-check:
 # gate cannot do this for them: the tag that keeps them out of it also keeps
 # them from being built by it, so without this target they rot silently.
 .PHONY: smoke-build
-smoke-build:
+smoke-build: embedded-skill
 	$(GO) test -tags smoke -run '^$$' $(SMOKE_PACKAGE)
 
 # Signs a human in against the configured deployment, proves the refresh token
 # reached the operating system's secure store, and brokers one acquisition on
 # top of the session. Skips when no deployment is configured.
 .PHONY: smoke-login
-smoke-login:
+smoke-login: embedded-skill
 	@$(smoke_env) $(GO) test $(SMOKE_FLAGS) $(SMOKE_PACKAGE) -run TestLoginSmoke
 
 # The same deployment, logged in to without a browser. It reads exactly the
@@ -339,7 +353,7 @@ smoke-login:
 # device grant beyond enabling it on the application, and this target exists
 # partly to keep that claim honest. Skips when no deployment is configured.
 .PHONY: smoke-login-device
-smoke-login-device:
+smoke-login-device: embedded-skill
 	@$(smoke_env) $(GO) test $(SMOKE_FLAGS) $(SMOKE_PACKAGE) -run TestDeviceLoginSmoke
 
 # Ends a real session and measures what that achieved at the issuer: whether the
@@ -350,14 +364,14 @@ smoke-login-device:
 # chose a design that survives not knowing these answers and asked for them to
 # be measured.
 .PHONY: smoke-logout
-smoke-logout:
+smoke-logout: embedded-skill
 	@$(smoke_env) $(GO) test $(SMOKE_FLAGS) $(SMOKE_PACKAGE) -run TestLogoutSmoke
 
 # Answers the two questions the redirect-and-narrowing research left open, and
 # prints one verdict line each for recording in that document. Skips when no
 # deployment is configured.
 .PHONY: empirical-asgardeo
-empirical-asgardeo:
+empirical-asgardeo: embedded-skill
 	@$(smoke_env) CHOREO_EMPIRICAL=1 \
 		$(GO) test $(SMOKE_FLAGS) $(SMOKE_PACKAGE) -run TestAsgardeoEmpirical
 
@@ -367,7 +381,7 @@ empirical-asgardeo:
 # Thunder one, because the experiments are meaningless against a product that
 # takes no resource indicator.
 .PHONY: empirical-thunder
-empirical-thunder:
+empirical-thunder: embedded-skill
 	@$(smoke_env) CHOREO_EMPIRICAL=1 \
 		$(GO) test $(SMOKE_FLAGS) $(SMOKE_PACKAGE) -run TestThunderEmpirical
 
@@ -376,5 +390,5 @@ empirical-thunder:
 # smoke-login it can run unattended. The secret comes from the environment and
 # from no file; RUNNING.md says which variable.
 .PHONY: smoke-ci
-smoke-ci:
+smoke-ci: embedded-skill
 	@$(smoke_env) $(GO) test $(SMOKE_FLAGS) $(SMOKE_PACKAGE) -run TestCISmoke

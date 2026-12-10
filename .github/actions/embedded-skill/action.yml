@@ -1,0 +1,22 @@
+name: Fetch the embedded skill
+description: >-
+  Restore or fetch the choreo-cli skill at the commit
+  internal/skill/embedded/source.json pins, so the shell compiles (ADR 0031).
+  Run it after setup-go and before anything that compiles the shell.
+
+runs:
+  using: composite
+  steps:
+    # The key is the pin itself, so a cached folder is reused until the pin
+    # moves, and a moved pin never restores an older copy.
+    - name: Restore the cached skill
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: internal/skill/embedded/choreo-cli
+        key: choreo-skill-${{ hashFiles('internal/skill/embedded/source.json') }}
+
+    # A restored folder is checked against the pinned hash and kept without a
+    # fetch. A missing or different one is fetched and checked the same way.
+    - name: Fetch the skill if the cache missed
+      shell: bash
+      run: go run ./internal/skill/sync
