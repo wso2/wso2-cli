@@ -111,7 +111,7 @@ example to an integration's secret configurable:
 ```sh
 choreo am agent api-key create triage-agent --name ticket-intake --key-file /tmp/triage-key
 CHOREO_INTG_AGENT_API_KEY="$(cat /tmp/triage-key)" choreo intg integration configurable update ticket-api \
-  --env development --configurable agentApiKey --secret-variable CHOREO_INTG_AGENT_API_KEY
+  --env development --configurable wso2.ticket_api.agentApiKey --secret-variable CHOREO_INTG_AGENT_API_KEY
 rm /tmp/triage-key
 ```
 
