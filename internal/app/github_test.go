@@ -23,6 +23,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/wso2/wso2-cli/internal/app"
 	"github.com/wso2/wso2-cli/internal/auth/fakeghapp"
@@ -116,33 +117,33 @@ func TestGitHubConnectBindsTheCodeWithItsVerifier(t *testing.T) {
 	}
 }
 
-func TestGitHubConnectInstallsTheAppWhenItIsInstalledNowhere(t *testing.T) {
+func TestGitHubConnectOpensTheInstallPageAndStopsWhenTheAppIsInstalledNowhere(t *testing.T) {
 	login, console, git := newGitHubConnect(t, fakeissuer.Options{}, http.StatusConflict)
-
-	login.run(t, "github", "connect")
-
-	legs := []string{}
-	for _, start := range console.Starts() {
-		legs = append(legs, start.Get("start"))
-	}
-	if strings.Join(legs, ",") != "authorize,install,authorize" {
-		t.Errorf("legs = %v, want authorize, install, authorize", legs)
-	}
-	if len(git.binds) != 2 || git.binds[1]["code"] != "code-3" {
-		t.Errorf("binds = %v, want the second authorization's code bound", git.binds)
-	}
-	if !strings.Contains(login.errOut.String(), "not installed") {
-		t.Errorf("the install step was not explained:\n%s", login.errOut)
-	}
-}
-
-func TestGitHubConnectStopsWhenTheAppIsStillInstalledNowhere(t *testing.T) {
-	login, _, _ := newGitHubConnect(t, fakeissuer.Options{}, http.StatusConflict, http.StatusConflict)
 
 	login.runFailing(t, exit.Conflict, "github", "connect")
 
-	if !strings.Contains(login.errOut.String(), "shell.github_not_installed") {
-		t.Errorf("stderr does not name shell.github_not_installed:\n%s", login.errOut)
+	// The browser follows the tab's redirect to the install leg after the
+	// command returns.
+	var legs []string
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		legs = legs[:0]
+		for _, start := range console.Starts() {
+			legs = append(legs, start.Get("start"))
+		}
+		if len(legs) >= 2 || time.Now().After(deadline) {
+			break
+		}
+	}
+	if strings.Join(legs, ",") != "authorize,install" {
+		t.Errorf("legs = %v, want authorize, install", legs)
+	}
+	if len(git.binds) != 1 {
+		t.Errorf("binds = %v, want one", git.binds)
+	}
+	for _, want := range []string{"shell.github_not_installed", "github connect` again"} {
+		if !strings.Contains(login.errOut.String(), want) {
+			t.Errorf("stderr does not name %q:\n%s", want, login.errOut)
+		}
 	}
 }
 

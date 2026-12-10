@@ -107,7 +107,7 @@ func githubAppSource(repository githubRepository, installation int64) map[string
 
 // githubInstallationFor finds the installation of the Choreo GitHub App on the
 // repository's owner, among those bound to the organization. With none, the
-// user must connect GitHub, installing the App on the owner when GitHub asks.
+// user must install the App on the owner on GitHub, then connect GitHub.
 func githubInstallationFor(ctx context.Context, client agentmanager.Client, repository githubRepository,
 	endpoint string) (int64, error) {
 	var listing struct {
@@ -125,6 +125,6 @@ func githubInstallationFor(ctx context.Context, client agentmanager.Client, repo
 	return 0, problem.New(problem.CategoryAuthPolicy, "am.github_not_connected",
 		"the repository "+repository.owner+"/"+repository.name+" is private or does not exist, and the Choreo "+
 			"GitHub App is not connected to this organization for "+repository.owner).
-		WithRecovery("Check the repository URL. If it is right, run choreo github connect, install the App on " +
-			repository.owner + " when GitHub asks, then run this command again.")
+		WithRecovery("Check the repository URL. If it is right, install the Choreo Cloud app on " +
+			repository.owner + " on GitHub, then run choreo github connect, then run this command again.")
 }

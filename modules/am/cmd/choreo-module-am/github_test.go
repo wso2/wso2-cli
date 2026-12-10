@@ -125,8 +125,10 @@ func TestAgentCreateFromAPrivateRepositoryWithoutAnInstallationCreatesNothing(t 
 	refusal := mustRefuse(t, run(stub.inProject().running("agent", "create").with(privateCreate...)),
 		"am.github_not_connected", problem.CategoryAuthPolicy)
 
-	if !strings.Contains(refusal.Recovery, "choreo github connect") {
-		t.Errorf("recovery = %q, want choreo github connect", refusal.Recovery)
+	// The App is installed first: once a user is connected, choreo github
+	// connect alone never asks to install it on another owner.
+	if want := "install the Choreo Cloud app on acme on GitHub, then run choreo github connect"; !strings.Contains(refusal.Recovery, want) {
+		t.Errorf("recovery = %q, want it to say %q", refusal.Recovery, want)
 	}
 	if sent := stub.sent("POST /orgs/acme/projects/demo/agents"); len(sent) != 0 {
 		t.Errorf("a create was attempted: %v", sent)

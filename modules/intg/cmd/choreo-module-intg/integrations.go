@@ -407,7 +407,7 @@ func (f *integrationCreateFlags) bind(command *cobra.Command) {
 		"Dockerfile at the repository root, with the root as the build context, and needs a workload.yaml "+
 		"that declares its endpoints.")
 	flags.StringVar(&f.repo, "repo", "", "The https clone URL of the git repository. A private GitHub "+
-		"repository needs choreo github connect first.")
+		"repository needs the Choreo Cloud app installed on its owner on GitHub, then choreo github connect.")
 	flags.StringVar(&f.branch, "branch", "", "The branch to build.")
 	flags.StringVar(&f.path, "path", "", "The directory of the integration within the repository. "+
 		"Defaults to the repository root. A dockerfile build still uses the root Dockerfile.")

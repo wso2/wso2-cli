@@ -75,8 +75,9 @@ func (s Shell) githubConnectCommand() *cobra.Command {
 		Long: "Connect GitHub to the organization, so components build from private repositories.\n\n" +
 			"It opens the browser at the Choreo Cloud console, which sends you on to GitHub to authorize the " +
 			"Choreo Cloud app, and binds the GitHub users and organizations the app is installed on to the " +
-			"Choreo Cloud organization. When the app is installed on none, it continues to GitHub's install " +
-			"page, then authorizes again. Public repositories need no connect.\n\n" +
+			"Choreo Cloud organization. When the app is installed on none, it sends the browser tab on to " +
+			"GitHub's install page and stops: install the app on the GitHub user or organization that owns " +
+			"your repositories, then run choreo github connect again. Public repositories need no connect.\n\n" +
 			"Connecting needs the " + scopeRepositoryConnect + " permission, which Admin and Platform " +
 			"Engineer hold. Choreo Cloud keeps the GitHub authorization for some hours; run it again when " +
 			"a create says GitHub needs authorizing.",
@@ -116,8 +117,11 @@ type githubInstallation struct {
 	Owner string `json:"githubAccount"`
 }
 
-// connectGitHub runs the browser legs and binds what they authorize. It
-// returns the installations the bind reported.
+// connectGitHub authorizes in the browser and binds the installations the
+// authorization reaches. When it reaches none, it sends the tab on to GitHub's
+// install page and returns shell.github_not_installed without waiting: the
+// install page does not return to this run, and a later connect binds the new
+// installation.
 func (s Shell) connectGitHub() ([]githubInstallation, error) {
 	root, err := s.stateRoot()
 	if err != nil {
@@ -149,43 +153,28 @@ func (s Shell) connectGitHub() ([]githubInstallation, error) {
 	tab := &oauthflow.GitHubTab{Console: console, OpenBrowser: s.OpenBrowser, Out: s.Streams.Err}
 	connected := false
 	defer func() { tab.Close(connected) }()
-	for attempt := 0; ; attempt++ {
-		authorized, err := s.githubLeg(tab, oauthflow.GitHubAuthorize)
-		if err != nil {
-			return nil, err
-		}
-		installations, err := git.bindGitHub(authorized)
-		var missing githubNotInstalled
-		if errors.As(err, &missing) && attempt == 0 {
-			if _, err := fmt.Fprintln(s.Streams.Err, "The Choreo Cloud app is not installed for any GitHub "+
-				"user or organization you can reach. Install it where your repositories live; the "+
-				"connect continues after."); err != nil {
-				return nil, err
-			}
-			if _, err := s.githubLeg(tab, oauthflow.GitHubInstall); err != nil {
-				return nil, err
-			}
-			continue
-		}
-		if errors.As(err, &missing) {
-			return nil, problem.New(problem.CategoryConflict, "shell.github_not_installed",
-				"the Choreo Cloud app is still not installed for any GitHub user or organization you can reach").
-				WithRecovery("Install the app where your repositories live when GitHub asks, " +
-					"then run choreo github connect again.")
-		}
-		if err != nil {
-			return nil, err
-		}
-		connected = true
-		return installations, nil
-	}
-}
-
-// githubLeg runs one leg, bounded as a browser login is.
-func (s Shell) githubLeg(tab *oauthflow.GitHubTab, leg string) (oauthflow.GitHubReturn, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), loginDeadline)
 	defer cancel()
-	return tab.Run(ctx, leg)
+	authorized, err := tab.Authorize(ctx)
+	if err != nil {
+		return nil, err
+	}
+	installations, err := git.bindGitHub(authorized)
+	var missing githubNotInstalled
+	if errors.As(err, &missing) {
+		if err := tab.Install(); err != nil {
+			return nil, err
+		}
+		return nil, problem.New(problem.CategoryConflict, "shell.github_not_installed",
+			"the Choreo Cloud app is not installed for any GitHub user or organization you can reach").
+			WithRecovery("Install the app on the GitHub user or organization that owns your repositories, " +
+				"in the browser tab just opened, then run choreo github connect again.")
+	}
+	if err != nil {
+		return nil, err
+	}
+	connected = true
+	return installations, nil
 }
 
 // integrationEndpoint is where the environment serves Choreo Cloud's

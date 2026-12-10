@@ -262,7 +262,8 @@ func (f *agentCreateFlags) bind(command *cobra.Command) {
 	f.projectFlag.bind(command)
 	flags := command.Flags()
 	flags.StringVar(&f.repo, "repo", "", "The agent's GitHub repository, such as https://github.com/wso2/cloud-samples. "+
-		"A private repository needs choreo github connect first.")
+		"A private repository needs the Choreo Cloud app installed on its owner on GitHub, then "+
+		"choreo github connect.")
 	flags.StringVar(&f.branch, "branch", "", "The branch to build.")
 	flags.StringVar(&f.path, "path", "", "The agent's folder in the repository, such as customer-support-agent/agent.")
 	flags.StringVar(&f.language, "language", "", "The buildpack language, such as python.")

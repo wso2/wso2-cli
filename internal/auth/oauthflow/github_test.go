@@ -74,7 +74,7 @@ func TestGitHubTabAuthorizesThroughTheConsoleWithAChallengeAndANonce(t *testing.
 	out := &strings.Builder{}
 	tab := &oauthflow.GitHubTab{Console: console.URL, OpenBrowser: browser.open, Out: out}
 
-	got, err := tab.Run(context.Background(), oauthflow.GitHubAuthorize)
+	got, err := tab.Authorize(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,39 +95,64 @@ func TestGitHubTabAuthorizesThroughTheConsoleWithAChallengeAndANonce(t *testing.
 	}
 }
 
-func TestGitHubTabInstallsThenAuthorizesAgainInTheSameTab(t *testing.T) {
+func TestGitHubTabInstallLeavesTheTabOnGitHubWithoutWaiting(t *testing.T) {
 	console := fakeghapp.New(t)
 	browser := newGitHubBrowser()
-	tab := &oauthflow.GitHubTab{Console: console.URL, OpenBrowser: browser.open, Out: io.Discard}
-	ctx := context.Background()
+	var port string
+	tab := &oauthflow.GitHubTab{Console: console.URL, Out: io.Discard,
+		OpenBrowser: func(target string) error {
+			parsed, _ := url.Parse(target)
+			port = parsed.Query().Get("port")
+			return browser.open(target)
+		}}
 
-	if _, err := tab.Run(ctx, oauthflow.GitHubAuthorize); err != nil {
+	if _, err := tab.Authorize(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	installed, err := tab.Run(ctx, oauthflow.GitHubInstall)
-	if err != nil {
-		t.Fatal(err)
-	}
-	again, err := tab.Run(ctx, oauthflow.GitHubAuthorize)
-	if err != nil {
-		t.Fatal(err)
+	installed := make(chan error, 1)
+	go func() { installed <- tab.Install() }()
+	select {
+	case err := <-installed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the install leg waited for a return")
 	}
 	tab.Close(false)
 
-	if installed.Code != "" || installed.Verifier != "" {
-		t.Errorf("the install leg returned %+v; its code is not one the shell may use", installed)
+	if page := browser.page(t); page != fakeghapp.InstallPage {
+		t.Errorf("the tab ended on %q, want GitHub's install page", page)
 	}
-	if again.Code != "code-3" || !console.Binds(again.Code, again.Verifier) {
-		t.Errorf("second authorize = %+v, want code-3 with its own verifier", again)
-	}
-	if starts := console.Starts(); starts[1].Get("challenge") != "" {
-		t.Errorf("the install start carried a challenge: %v", starts[1])
+	starts := console.Starts()
+	if len(starts) != 2 || starts[1].Get("start") != "install" || starts[1].Get("challenge") != "" {
+		t.Errorf("starts = %v, want authorize, then install with no challenge", starts)
 	}
 	if browser.opened.Load() != 1 {
 		t.Errorf("the browser opened %d times, want once", browser.opened.Load())
 	}
-	if !strings.Contains(browser.page(t), "GitHub was not connected") {
-		t.Error("a connect closed as failed did not end on the not-connected page")
+	if connection, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", port), 200*time.Millisecond); err == nil {
+		_ = connection.Close()
+		t.Error("the listener still answers after the install leg")
+	}
+}
+
+func TestGitHubTabInstallOpensTheBrowserWhenNoTabIsHeld(t *testing.T) {
+	console := fakeghapp.New(t)
+	browser := newGitHubBrowser()
+	out := &strings.Builder{}
+	tab := &oauthflow.GitHubTab{Console: console.URL, OpenBrowser: browser.open, Out: out}
+
+	if err := tab.Install(); err != nil {
+		t.Fatal(err)
+	}
+	tab.Close(false)
+
+	if page := browser.page(t); page != fakeghapp.InstallPage {
+		t.Errorf("the tab ended on %q, want GitHub's install page", page)
+	}
+	if !strings.Contains(out.String(), "install the Choreo Cloud app") {
+		t.Errorf("the install URL was not announced:\n%s", out)
 	}
 }
 
@@ -152,7 +177,7 @@ func TestGitHubTabRefusesAStrayReturnAndKeepsWaiting(t *testing.T) {
 			}()
 			return nil
 		}}
-	got, err := tab.Run(context.Background(), oauthflow.GitHubAuthorize)
+	got, err := tab.Authorize(context.Background())
 	tab.Close(true)
 	if err != nil || got.Code != "real" {
 		t.Fatalf("got %+v, %v; want the real code only", got, err)
@@ -165,7 +190,7 @@ func TestGitHubTabReportsADeniedAuthorization(t *testing.T) {
 	browser := newGitHubBrowser()
 	tab := &oauthflow.GitHubTab{Console: console.URL, OpenBrowser: browser.open, Out: io.Discard}
 
-	_, err := tab.Run(context.Background(), oauthflow.GitHubAuthorize)
+	_, err := tab.Authorize(context.Background())
 	tab.Close(false)
 
 	var refused problem.Problem
@@ -183,7 +208,7 @@ func TestGitHubTabGivesUpWhenTheBrowserNeverReturns(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 
-	_, err := tab.Run(ctx, oauthflow.GitHubAuthorize)
+	_, err := tab.Authorize(ctx)
 	tab.Close(false)
 
 	var refused problem.Problem
@@ -202,7 +227,7 @@ func TestGitHubTabListensOnLoopbackOnly(t *testing.T) {
 		}}
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	_, _ = tab.Run(ctx, oauthflow.GitHubAuthorize)
+	_, _ = tab.Authorize(ctx)
 	defer tab.Close(false)
 
 	addresses, err := net.InterfaceAddrs()
