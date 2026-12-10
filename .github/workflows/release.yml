@@ -38,6 +38,9 @@ jobs:
             go.mod
             sdk/go.mod
 
+      - name: Fetch the embedded skill
+        uses: ./.github/actions/embedded-skill
+
       - name: Run the architecture-proof acceptance gate
         run: ./scripts/acceptance.sh
 
@@ -73,6 +76,9 @@ jobs:
           cache-dependency-path: |
             go.mod
             sdk/go.mod
+
+      - name: Fetch the embedded skill
+        uses: ./.github/actions/embedded-skill
 
       # The help page names every product this release knows about, offline, so
       # the release carries a copy of the published catalog index (ADR 0015).

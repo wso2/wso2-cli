@@ -1,6 +1,7 @@
 # ADR 0031: An Embedded Skill Copied into Coding Agents
 
-**Status:** Accepted
+**Status:** Accepted; amended 2026-12-10: only the pin is committed (see the
+amendment at the end)
 
 A coding agent such as Claude Code, Codex or Cursor runs `choreo` well only
 with the `choreo-cli` skill, which teaches it the command tree, the rules for
@@ -85,3 +86,40 @@ Ordinary commands do not check the skill: a check on every run costs time and
 interrupts. `choreo version` names the embedded skill and its `agent-skills`
 commit, and `choreo doctor` reports an installed skill older than the CLI as
 `differs` with `choreo skill update` as the recovery, without failing.
+
+## Amendment (2026-12-10): only the pin is committed
+
+The skill folder is no longer committed. Keeping a copy in this repository
+and the original in `wso2/agent-skills` meant every skill change was reviewed
+and merged twice. Now:
+
+- `internal/skill/embedded/source.json` is the only committed file: the
+  repository, the commit and the hash. `internal/skill/embedded/choreo-cli` is
+  git-ignored.
+- `make embedded-skill` runs `go run ./internal/skill/sync` without
+  `-commit`. When the folder already hashes to the recorded hash it does
+  nothing and needs no network. Otherwise it fetches the recorded commit and
+  refuses a copy whose hash differs. Every make target that compiles the shell
+  runs it first, and so does GoReleaser's `before` hook.
+- `make sync-skill SKILL_COMMIT=<commit>` moves the pin, as before.
+- CI restores the folder from an `actions/cache` entry keyed on the hash of
+  `source.json` (`.github/actions/embedded-skill`), so a pin is fetched from
+  GitHub once and not again until it moves. The sync still checks a restored
+  folder against the pinned hash.
+- The sync command imports `internal/skill/skillfiles`, which holds the hash
+  and the source record and embeds nothing. `internal/skill` embeds the folder,
+  so it cannot compile before the folder exists.
+
+What this costs, accepted:
+
+- A fresh clone does not compile with plain `go build`, `go test` or gopls
+  until `make embedded-skill` (or any make build target) has run once.
+- `go install github.com/wso2/wso2-cli/cmd/choreo@<version>` does not work: a
+  module zip holds only committed files. The install scripts and release
+  archives are the supported ways in.
+- A build that misses the cache needs to reach GitHub.
+- Pin only commits on `agent-skills` `main`. A commit on a branch that is
+  later squash-merged can be garbage-collected, and a release pinned to it
+  could then never be built again. A track branch may pin an open pull
+  request's commit while it is in review, but it is moved to a `main` commit
+  before it merges to `main`.
