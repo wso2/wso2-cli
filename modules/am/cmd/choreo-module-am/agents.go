@@ -81,6 +81,11 @@ type agent struct {
 		Type    string `json:"type"`
 		SubType string `json:"subType"`
 	} `json:"agentType"`
+	InputInterface struct {
+		Schema struct {
+			Path string `json:"path"`
+		} `json:"schema"`
+	} `json:"inputInterface"`
 	Build struct {
 		Type      string `json:"type"`
 		Buildpack struct {
@@ -233,8 +238,11 @@ func agentShow(command *cobra.Command, flags *projectFlag) module.Handler {
 			With("language", "Language", found.language()).
 			With("repo", "Repository", orDash(found.Provisioning.Repository.URL)).
 			With("branch", "Branch", orDash(found.Provisioning.Repository.Branch)).
-			With("path", "Path", orDash(found.Provisioning.Repository.AppPath)).
-			With("created", "Created", orDash(found.CreatedAt))
+			With("path", "Path", orDash(found.Provisioning.Repository.AppPath))
+		if found.interfaceName() == "custom" {
+			report = report.With("openapiPath", "OpenAPI path", orDash(found.InputInterface.Schema.Path))
+		}
+		report = report.With("created", "Created", orDash(found.CreatedAt))
 		return withConsoleURL(report, request, found.ProjectName, found.Name).
 			With(NextField, "Next", "Run choreo am agent deployment show "+found.Name+" --project "+project+
 				" to see where it runs."), nil
@@ -253,6 +261,7 @@ type agentCreateFlags struct {
 	interfaceType   string
 	port            int
 	basePath        string
+	openAPIPath     string
 	displayName     string
 	description     string
 	envVars         []string
@@ -272,6 +281,8 @@ func (f *agentCreateFlags) bind(command *cobra.Command) {
 		"How the agent is called: chat (the platform's chat interface), custom or a2a.")
 	flags.IntVar(&f.port, "port", 0, "The port the agent listens on. Required for custom and a2a.")
 	flags.StringVar(&f.basePath, "base-path", "", "The base path of a custom interface. Defaults to /.")
+	flags.StringVar(&f.openAPIPath, "openapi-path", "",
+		"The OpenAPI file of a custom interface, inside --path, such as /openapi.yaml. Required for custom.")
 	flags.StringVar(&f.displayName, "display-name", "", "The agent's display name. Defaults to its name.")
 	flags.StringVar(&f.description, "description", "", "A description of the agent.")
 	flags.StringArrayVar(&f.envVars, "env-var", nil,
@@ -310,6 +321,10 @@ func createAgentRequest(name string, flags *agentCreateFlags, env []map[string]a
 		return nil, usageProblem("--interface "+flags.interfaceType+" is not one of chat, custom or a2a",
 			"Leave --interface out for the chat interface, or give custom or a2a with --port <port>.")
 	}
+	if flags.openAPIPath != "" && flags.interfaceType != "custom" {
+		return nil, usageProblem("--openapi-path is only for --interface custom",
+			"Leave --openapi-path out, or pass --interface custom --port <port> --openapi-path <file>.")
+	}
 	inputInterface := map[string]any{"type": "HTTP"}
 	switch flags.interfaceType {
 	case "custom":
@@ -317,9 +332,13 @@ func createAgentRequest(name string, flags *agentCreateFlags, env []map[string]a
 		if basePath == "" {
 			basePath = "/"
 		}
+		schemaPath, err := openAPIPath(flags.openAPIPath)
+		if err != nil {
+			return nil, err
+		}
 		inputInterface["port"] = flags.port
 		inputInterface["basePath"] = basePath
-		inputInterface["schema"] = map[string]any{"path": ""}
+		inputInterface["schema"] = map[string]any{"path": schemaPath}
 	case "a2a":
 		inputInterface["port"] = flags.port
 	}
@@ -355,6 +374,29 @@ func createAgentRequest(name string, flags *agentCreateFlags, env []map[string]a
 		body["description"] = flags.description
 	}
 	return body, nil
+}
+
+// safeBuildPath is the path shape Agent Manager accepts for a file the build
+// reads (utils.go, validateSafePath).
+var safeBuildPath = regexp.MustCompile(`^/[A-Za-z0-9._\-/]*$`)
+
+// openAPIPath is a custom agent's OpenAPI file as Agent Manager stores it:
+// rooted at the agent's folder, so openapi.yaml becomes /openapi.yaml. The
+// build reads it from <--path>/<file> (amp-generate-workload.yaml).
+func openAPIPath(path string) (string, error) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return "", usageProblem("a custom agent needs its OpenAPI file",
+			"Pass --openapi-path with the file's path inside --path, such as --openapi-path /openapi.yaml.")
+	}
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	if !safeBuildPath.MatchString(path) || strings.Contains(path, "..") || strings.HasSuffix(path, "/") {
+		return "", usageProblem("--openapi-path "+path+" is not a file path inside --path",
+			"Give a path of letters, digits, ., _, - and /, without .., such as --openapi-path /openapi.yaml.")
+	}
+	return path, nil
 }
 
 // appPath is the agent's folder as Agent Manager stores it: rooted at the
