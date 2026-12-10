@@ -147,10 +147,10 @@ func TestIntegrationCreateFromAPrivateRepositoryWithoutAnInstallationCreatesNoth
 	outcome := run([]string{"integration", "create"}, createArguments(), stub.endpoint(), &testkit.Access{Token: "t"})
 
 	assertProblem(t, outcome, "intg.github_not_connected", problem.CategoryAuthPolicy)
-	for _, want := range []string{"choreo github connect", "acme"} {
-		if !strings.Contains(outcome.Problem.Recovery, want) {
-			t.Errorf("recovery = %q, want it to name %q", outcome.Problem.Recovery, want)
-		}
+	// The App is installed first: once a user is connected, choreo github
+	// connect alone never asks to install it on another owner.
+	if want := "install the Choreo Cloud app on acme on GitHub, then run choreo github connect"; !strings.Contains(outcome.Problem.Recovery, want) {
+		t.Errorf("recovery = %q, want it to say %q", outcome.Problem.Recovery, want)
 	}
 	for _, call := range stub.paths {
 		if strings.HasPrefix(call, "POST") {

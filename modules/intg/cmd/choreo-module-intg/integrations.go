@@ -403,7 +403,7 @@ func (f *integrationCreateFlags) bind(command *cobra.Command) {
 	flags.StringVar(&f.runtime, "runtime", "", "What its source is built with: "+
 		strings.Join(slices.Sorted(maps.Keys(integrationRuntimes)), ", ")+".")
 	flags.StringVar(&f.repo, "repo", "", "The https clone URL of the git repository. A private GitHub "+
-		"repository needs choreo github connect first.")
+		"repository needs the Choreo Cloud app installed on its owner on GitHub, then choreo github connect.")
 	flags.StringVar(&f.branch, "branch", "", "The branch to build.")
 	flags.StringVar(&f.path, "path", "", "The directory of the integration within the repository. "+
 		"Defaults to the repository root.")

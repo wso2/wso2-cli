@@ -15,8 +15,11 @@
 // under the License.
 
 // Package fakeghapp is a test stand-in for the Choreo Cloud console's /ghapp
-// page and GitHub behind it: a loopback editor's start is answered at once
-// with GitHub's return, as the console relays it to 127.0.0.1.
+// page and GitHub behind it: a loopback editor's authorize start is answered
+// at once with GitHub's return, as the console relays it to 127.0.0.1. An
+// install start ends on GitHub's install page, which returns nowhere: GitHub
+// sends its return to the App's first registered callback, which need not be
+// this console.
 package fakeghapp
 
 import (
@@ -31,6 +34,9 @@ import (
 	"sync"
 	"testing"
 )
+
+// InstallPage is the text of the fake's GitHub install page.
+const InstallPage = "Install the Choreo Cloud app"
 
 var (
 	nonce     = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -59,6 +65,10 @@ func New(t *testing.T) *Console {
 }
 
 func (c *Console) serve(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/installations/new" {
+		_, _ = fmt.Fprint(w, InstallPage)
+		return
+	}
 	query := r.URL.Query()
 	port, err := strconv.Atoi(query.Get("port"))
 	leg := query.Get("start")
@@ -74,11 +84,12 @@ func (c *Console) serve(w http.ResponseWriter, r *http.Request) {
 	c.challenges[code] = query.Get("challenge")
 	deny := c.Deny
 	c.mutex.Unlock()
+	if leg == "install" {
+		http.Redirect(w, r, "/installations/new", http.StatusFound)
+		return
+	}
 	back := url.Values{"state": {query.Get("nonce")}}
 	switch {
-	case leg == "install":
-		back.Set("setup_action", "install")
-		back.Set("installation_id", "41")
 	case deny:
 		back.Set("error", "access_denied")
 	default:

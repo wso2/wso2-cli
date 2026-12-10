@@ -57,25 +57,28 @@ const (
 
 // The legs the console starts at GitHub.
 const (
-	// GitHubAuthorize asks GitHub to authorize the App for the person,
+	// gitHubAuthorize asks GitHub to authorize the App for the person,
 	// returning a code.
-	GitHubAuthorize = "authorize"
-	// GitHubInstall sends the person to install the App on an account. The
-	// install page returns no code the shell can use: it authorizes again.
-	GitHubInstall = "install"
+	gitHubAuthorize = "authorize"
+	// gitHubInstall sends the person to install the App on an account.
+	// GitHub sends the install page's return to the App's first registered
+	// callback, which need not be this console's relay, so the shell does not
+	// wait for it. A later authorize binds the new installation.
+	gitHubInstall = "install"
 )
 
-// GitHubReturn is what one leg came back with.
+// GitHubReturn is what an authorize leg came back with.
 type GitHubReturn struct {
 	// Code and Verifier bind the authorization: GitHub issued Code for the
-	// challenge of Verifier. Both are empty after an install leg.
+	// challenge of Verifier.
 	Code     string
 	Verifier string
 }
 
 // GitHubTab is the browser tab, and the loopback listener behind it, that one
-// GitHub connect runs its legs in. Each return is held open, so the next leg
-// continues in the same tab and the last ends on a page that says how it went.
+// GitHub connect runs its legs in. The authorize return is held open, so the
+// tab either ends on a page that says how it went or goes on to GitHub's
+// install page.
 type GitHubTab struct {
 	// Console is the cloud console's origin.
 	Console string
@@ -97,10 +100,9 @@ type GitHubTab struct {
 	connected bool
 }
 
-// gitHubLeg is the one leg the tab waits for.
+// gitHubLeg is the one authorize leg the tab waits for.
 type gitHubLeg struct {
 	nonce   string
-	leg     string
 	results chan gitHubResult
 }
 
@@ -109,32 +111,16 @@ type gitHubResult struct {
 	err  error
 }
 
-// Run starts one leg at the console and waits for its return. The first leg
-// opens the browser; a later one continues in the tab the last return holds,
-// or opens the browser again when that tab stopped waiting.
-func (t *GitHubTab) Run(ctx context.Context, leg string) (GitHubReturn, error) {
-	if err := t.bind(); err != nil {
+// Authorize starts an authorize leg at the console and waits for its return.
+// It continues in the tab a previous return holds, or opens the browser.
+func (t *GitHubTab) Authorize(ctx context.Context) (GitHubReturn, error) {
+	verifier := oauth2.GenerateVerifier()
+	target, nonce, err := t.start(gitHubAuthorize, oauth2.S256ChallengeFromVerifier(verifier))
+	if err != nil {
 		return GitHubReturn{}, err
 	}
-	nonce, err := gitHubNonce()
-	if err != nil {
-		return GitHubReturn{}, gitHubNotConnected("the shell could not generate the values that bind this "+
-			"authorization to this terminal", "Retry the command. Report the failure if it persists.")
-	}
-	query := url.Values{
-		"editor": {gitHubEditor},
-		"port":   {strconv.Itoa(t.listener.Addr().(*net.TCPAddr).Port)},
-		"nonce":  {nonce},
-		"start":  {leg},
-	}
-	var verifier string
-	if leg != GitHubInstall {
-		verifier = oauth2.GenerateVerifier()
-		query.Set("challenge", oauth2.S256ChallengeFromVerifier(verifier))
-	}
-	target := t.Console + gitHubConsolePath + "?" + query.Encode()
 
-	waiting := &gitHubLeg{nonce: nonce, leg: leg, results: make(chan gitHubResult, 1)}
+	waiting := &gitHubLeg{nonce: nonce, results: make(chan gitHubResult, 1)}
 	t.mutex.Lock()
 	t.waiting = waiting
 	page := t.held
@@ -144,7 +130,7 @@ func (t *GitHubTab) Run(ctx context.Context, leg string) (GitHubReturn, error) {
 
 	if page != nil {
 		page.next <- target
-	} else if err := t.open(target, leg); err != nil {
+	} else if err := t.open(target, gitHubAuthorize); err != nil {
 		return GitHubReturn{}, err
 	}
 	select {
@@ -157,6 +143,60 @@ func (t *GitHubTab) Run(ctx context.Context, leg string) (GitHubReturn, error) {
 		return GitHubReturn{}, gitHubNotConnected("the browser did not come back from GitHub in time",
 			"Run the command again and finish the steps GitHub shows in the browser.")
 	}
+}
+
+// Install sends the tab to GitHub's install page through the console, and
+// stops the listener without waiting for a return: the tab is left on GitHub.
+// It continues in the tab the authorize return holds, or opens the browser.
+func (t *GitHubTab) Install() error {
+	target, _, err := t.start(gitHubInstall, "")
+	if err != nil {
+		return err
+	}
+	t.mutex.Lock()
+	page := t.held
+	t.held = nil
+	t.waiting = nil
+	server := t.server
+	t.mutex.Unlock()
+	if page != nil {
+		page.next <- target
+		// The redirect must be written before the server closes its
+		// connections.
+		select {
+		case <-page.done:
+		case <-time.After(5 * time.Second):
+		}
+	} else if err := t.open(target, gitHubInstall); err != nil {
+		return err
+	}
+	if server != nil {
+		_ = server.Close()
+	}
+	return nil
+}
+
+// start binds the listener and builds the console URL that starts leg. An
+// authorize leg carries challenge.
+func (t *GitHubTab) start(leg, challenge string) (target, nonce string, err error) {
+	if err := t.bind(); err != nil {
+		return "", "", err
+	}
+	nonce, err = gitHubNonce()
+	if err != nil {
+		return "", "", gitHubNotConnected("the shell could not generate the values that bind this "+
+			"authorization to this terminal", "Retry the command. Report the failure if it persists.")
+	}
+	query := url.Values{
+		"editor": {gitHubEditor},
+		"port":   {strconv.Itoa(t.listener.Addr().(*net.TCPAddr).Port)},
+		"nonce":  {nonce},
+		"start":  {leg},
+	}
+	if challenge != "" {
+		query.Set("challenge", challenge)
+	}
+	return t.Console + gitHubConsolePath + "?" + query.Encode(), nonce, nil
 }
 
 // Close ends the held tab on the page for how the connect went, and stops
@@ -236,8 +276,6 @@ func (t *GitHubTab) handle(w http.ResponseWriter, r *http.Request) {
 		respond(w, pageGitHubNotConnected)
 		waiting.finish(gitHubResult{err: gitHubNotConnected("GitHub did not authorize the Choreo Cloud app",
 			"Run the command again and authorize the app in the browser.")})
-	case waiting.leg == GitHubInstall:
-		t.hold(w, r, func() { waiting.finish(gitHubResult{}) })
 	case query.Get("code") == "":
 		respond(w, pageGitHubNotConnected)
 		waiting.finish(gitHubResult{err: gitHubNotConnected("GitHub returned no authorization code",
@@ -308,7 +346,7 @@ func (c *gitHubLeg) finish(result gitHubResult) {
 func (t *GitHubTab) open(target, leg string) error {
 	opened := "Opened the browser to authorize the Choreo Cloud app on GitHub."
 	prompt := "Open this URL in a browser to authorize the Choreo Cloud app on GitHub:"
-	if leg == GitHubInstall {
+	if leg == gitHubInstall {
 		opened = "Opened the browser to install the Choreo Cloud app on GitHub."
 		prompt = "Open this URL in a browser to install the Choreo Cloud app on GitHub:"
 	}
