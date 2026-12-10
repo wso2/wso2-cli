@@ -185,6 +185,12 @@ func commands() *cobratree.Tree {
 	cobratree.ResultFields(agentCreateCommand, agentCreatedFields...)
 	agentCreateFlagsValue.bind(agentCreateCommand)
 	markRequired(agentCreateCommand, "repo", "branch", "path", "language")
+	agentDeleteFlagsValue := &agentDeleteFlags{}
+	agentDeleteCommand := newCommand("delete <agent>",
+		"Delete an agent with its deployments, bindings and API keys, so its project can be deleted.",
+		"choreo am agent delete <agent> --project <project>")
+	cobratree.ResultFields(agentDeleteCommand, agentDeletedFields...)
+	agentDeleteFlagsValue.bind(agentDeleteCommand)
 	agentDeployFlagsValue := &agentDeployFlags{}
 	agentDeployCommand := newCommand("deploy <agent>",
 		"Deploy an agent's newest succeeded build where its project's pipeline starts, with its current bindings.",
@@ -287,7 +293,8 @@ func commands() *cobratree.Tree {
 	apiKeyDeleteFlagsValue.bind(apiKeyDeleteCommand)
 	apiKeyGroup.AddCommand(apiKeyListCommand, apiKeyCreateCommand, apiKeyDeleteCommand)
 
-	agentCommand.AddCommand(agentListCommand, agentShowCommand, agentCreateCommand, agentDeployCommand,
+	agentCommand.AddCommand(agentListCommand, agentShowCommand, agentCreateCommand, agentDeleteCommand,
+		agentDeployCommand,
 		agentBuildCommand, agentDeploymentCommand, llmGroup, mcpGroup, apiKeyGroup, agentChatCommand,
 		agentLogsCommand)
 	root.AddCommand(agentCommand)
@@ -312,6 +319,7 @@ func commands() *cobratree.Tree {
 		Handle(agentListCommand, agentList(agentListCommand, agentListFlags)).
 		Handle(agentShowCommand, agentShow(agentShowCommand, agentShowFlags)).
 		Handle(agentCreateCommand, agentCreate(agentCreateCommand, agentCreateFlagsValue)).
+		Handle(agentDeleteCommand, agentDelete(agentDeleteCommand, agentDeleteFlagsValue)).
 		Handle(agentDeployCommand, agentDeploy(agentDeployCommand, agentDeployFlagsValue)).
 		Handle(buildRunCommand, buildRun(buildRunCommand, buildRunFlagsValue)).
 		Handle(buildListCommand, buildList(buildListCommand, buildListFlags)).
