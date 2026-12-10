@@ -165,7 +165,10 @@ func fetch(repository, commit, target string) (string, error) {
 	for _, args := range [][]string{
 		{"init", "--quiet"},
 		{"fetch", "--quiet", "--depth", "1", repository, commit},
-		{"-c", "advice.detachedHead=false", "checkout", "--quiet", "FETCH_HEAD"},
+		// The skill is hashed as committed, so the checkout must not convert
+		// line endings, as a global core.autocrlf (Windows' default) would.
+		{"-c", "advice.detachedHead=false", "-c", "core.autocrlf=false", "-c", "core.eol=lf",
+			"checkout", "--quiet", "FETCH_HEAD"},
 	} {
 		run := exec.Command("git", args...)
 		run.Dir = checkout
