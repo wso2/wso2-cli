@@ -189,16 +189,12 @@ func integrationListRecovery(projectID string) string {
 
 // listProjects reads the organization's projects.
 func listProjects(ctx context.Context, client platform.Client) ([]project, error) {
-	var listing struct {
-		Items []project `json:"items"`
-	}
-	err := client.Get(ctx, "/projects", &listing)
-	return listing.Items, err
+	return readPages[project](ctx, client, "/projects")
 }
 
 // integrationsOf reads one project's integrations, or every project's in turn
-// when projectID is empty. The API lists one project at a time, at most 100
-// integrations each, with no continuation cursor.
+// when projectID is empty. The API lists one project at a time, and each of
+// those listings is read in full.
 func integrationsOf(ctx context.Context, client platform.Client, projectID, endpoint string) ([]integration, error) {
 	projectIDs := []string{projectID}
 	if projectID == "" {
@@ -213,14 +209,12 @@ func integrationsOf(ctx context.Context, client platform.Client, projectID, endp
 	}
 	var all []integration
 	for _, id := range projectIDs {
-		var listing struct {
-			Items []integration `json:"items"`
-		}
-		if err := client.Get(ctx, projectIntegrationsPath(id), &listing); err != nil {
+		listed, err := readPages[integration](ctx, client, projectIntegrationsPath(id))
+		if err != nil {
 			return nil, callFailedNaming(err, "list the integrations of the project "+id, endpoint,
 				projectNotFoundRecovery)
 		}
-		for _, c := range listing.Items {
+		for _, c := range listed {
 			if c.Project == "" {
 				c.Project = id
 			}
