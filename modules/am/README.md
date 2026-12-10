@@ -69,6 +69,7 @@ choreo context product add am --url <agent management API URL> --gateway <observ
 | `choreo am agent list` | Lists a project's agents with their interface, language and path in the repository. |
 | `choreo am agent show <agent>` | Shows one agent and the repository, branch and path it builds from. |
 | `choreo am agent create <name> --repo <url> --branch <branch> --path <dir> --language <language> --language-version <version> --run-command <command>` | Creates a platform-hosted agent built by a buildpack. AI & Agent Management starts its first build, and a succeeded build deploys itself where the project's pipeline starts, so the command does not wait. `--interface` is `chat` (the default), `custom` or `a2a`; the last two need `--port`. `--env-var KEY=VALUE`, repeatable, sets variables that are not secrets. Every language but `ballerina` needs `--language-version` and `--run-command`. |
+| `choreo am agent delete <agent>` | Deletes the agent with its deployments, bindings and API keys, asking first unless `--yes` is given. It reports `deleting`: the platform removes the agent's resources in the background, so `choreo project delete` can be refused for a short while after. Any warnings AI & Agent Management returns about parts it could not clean up are shown. |
 | `choreo am agent build run <agent>` | Starts a build of the head of the agent's branch. `--wait` waits until it finishes. |
 | `choreo am agent build list <agent>` / `show <agent> <build>` | Lists the agent's builds, newest first, or shows one. |
 | `choreo am agent build logs <agent> <build>` | Shows one build's log, read from the observer. `--tail <n>` keeps the last lines. |
@@ -110,7 +111,7 @@ example to an integration's secret configurable:
 ```sh
 choreo am agent api-key create triage-agent --name ticket-intake --key-file /tmp/triage-key
 CHOREO_INTG_AGENT_API_KEY="$(cat /tmp/triage-key)" choreo intg integration configurable update ticket-api \
-  --env development --configurable agentApiKey --secret-variable CHOREO_INTG_AGENT_API_KEY
+  --env development --configurable wso2.ticket_api.agentApiKey --secret-variable CHOREO_INTG_AGENT_API_KEY
 rm /tmp/triage-key
 ```
 

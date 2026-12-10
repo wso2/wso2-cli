@@ -39,6 +39,11 @@ jobs:
             go.mod
             sdk/go.mod
 
+      # The boundary tests below compile the shell, which embeds the skill
+      # folder git ignores (ADR 0031), so fetch it first.
+      - name: Fetch the embedded skill
+        uses: ./.github/actions/embedded-skill
+
       # A tag the module proxy cannot serve as a version is not a release, and
       # the failure it produces downstream names a revision rather than a
       # mistake. The shape is checked here so that message is never the first
