@@ -198,3 +198,20 @@ func TestGitHubConnectNeedsTheEnvironmentsConsole(t *testing.T) {
 		t.Error("the browser opened with no console to relay GitHub")
 	}
 }
+
+// The live failure: a platform session stored before choreo github connect
+// added ipaas:repository:connect to the platform record.
+func TestGitHubConnectAuthorizesAPlatformSessionStoredForAnOlderScopeSetAgain(t *testing.T) {
+	login, _, git := newGitHubConnect(t, fakeissuer.Options{})
+	login.run(t, "project", "list")
+	storeOldPlatformScopes(t, login)
+
+	login.run(t, "github", "connect")
+
+	if strings.Contains(login.errOut.String(), "--only cloud") {
+		t.Errorf("stderr names a login that cannot authorize the platform:\n%s", login.errOut)
+	}
+	if len(git.binds) != 1 {
+		t.Errorf("binds = %v, want one", git.binds)
+	}
+}
