@@ -328,3 +328,61 @@ func assertProblem(t *testing.T, outcome testkit.Outcome, code string, category 
 			code, category, outcome.Problem.Message)
 	}
 }
+
+// firstProjectPage carries a cursor, the way the API answers while there is
+// another page to read.
+const firstProjectPage = `{"items":[
+  {"id":"orders","name":"Orders","defaultDeploymentPipelineId":"default",
+   "gitOrganization":"acme","repository":"orders-integrations"}],
+  "pagination":{"nextCursor":"c1"}}`
+
+// secondProjectPage is the last page: it carries no cursor.
+const secondProjectPage = `{"items":[
+  {"id":"billing","name":"Billing","defaultDeploymentPipelineId":"default"}],
+  "pagination":{"nextCursor":""}}`
+
+func TestProjectListReadsEveryPage(t *testing.T) {
+	stub := newPlatformStub(t, map[string]stubRoute{
+		"GET /projects?limit=100":           {status: http.StatusOK, body: firstProjectPage},
+		"GET /projects?cursor=c1&limit=100": {status: http.StatusOK, body: secondProjectPage},
+	})
+
+	outcome := run([]string{"project", "list"}, nil, stub.endpoint(), &testkit.Access{Token: "t"})
+
+	if outcome.Err != nil {
+		t.Fatalf("the invocation failed: %v", outcome.Err)
+	}
+	if outcome.Problem != nil {
+		t.Fatalf("project list returned the problem %v", outcome.Problem)
+	}
+	// The first page alone reports one project; both pages report two.
+	if got := field(outcome, "count"); got != "2" {
+		t.Errorf("count = %q, want 2", got)
+	}
+	if len(outcome.Result.Rows) != 2 {
+		t.Fatalf("rows = %+v, want two", outcome.Result.Rows)
+	}
+	if got := strings.Join(outcome.Result.Rows[1].Values, "|"); !strings.HasPrefix(got, "Billing|billing|") {
+		t.Errorf("second row = %q, want the project from the second page", got)
+	}
+	if stub.calls != 2 {
+		t.Errorf("the API was called %d times, want one call per page", stub.calls)
+	}
+}
+
+func TestProjectListStopsWhenTheCursorNeverEnds(t *testing.T) {
+	const repeating = `{"items":[{"id":"orders","name":"Orders"}],"pagination":{"nextCursor":"same"}}`
+	stub := newPlatformStub(t, map[string]stubRoute{
+		"/projects":                           {status: http.StatusOK, body: repeating},
+		"GET /projects?cursor=same&limit=100": {status: http.StatusOK, body: repeating},
+	})
+
+	outcome := run([]string{"project", "list"}, nil, stub.endpoint(), &testkit.Access{Token: "t"})
+
+	if outcome.Problem == nil {
+		t.Fatalf("a cursor that never ends answered %+v, want a problem", outcome.Result)
+	}
+	if stub.calls != 2 {
+		t.Errorf("the API was called %d times, want it to stop after the cursor repeats", stub.calls)
+	}
+}
