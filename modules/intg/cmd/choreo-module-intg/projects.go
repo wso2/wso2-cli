@@ -121,11 +121,18 @@ func projectReport(p project, next string) result.Result {
 		With(NextField, "Next", next)
 }
 
+// projectPageSize is how many projects one request asks for, the same page
+// size the core project listing asks for.
+const projectPageSize = 100
+
+// projectPageLimit stops an API whose cursor never ends from paging forever.
+const projectPageLimit = 100
+
 // projectList answers "choreo intg project list".
 //
-// The API returns at most one page of projects for the organization the
-// token names and carries no continuation cursor, so there is nothing further
-// to read.
+// The API pages its project list: one request carries a page and, while there
+// are more, a cursor for the next one. Every page is read, so a listing never
+// silently stops at the first page.
 func projectList(command *cobra.Command) module.Handler {
 	return func(ctx context.Context, request module.Request) (result.Result, error) {
 		if err := noArguments(command.Flags().Args(), "Run choreo intg project list."); err != nil {
@@ -135,25 +142,51 @@ func projectList(command *cobra.Command) module.Handler {
 		if err != nil {
 			return result.Result{}, err
 		}
-		var listing struct {
-			Items []project `json:"items"`
+		var items []project
+		cursor := ""
+		for range projectPageLimit {
+			query := url.Values{"limit": {strconv.Itoa(projectPageSize)}}
+			if cursor != "" {
+				query.Set("cursor", cursor)
+			}
+			var page struct {
+				Items      []project `json:"items"`
+				Pagination struct {
+					NextCursor string `json:"nextCursor"`
+				} `json:"pagination"`
+			}
+			if err := client.Get(ctx, "/projects?"+query.Encode(), &page); err != nil {
+				return result.Result{}, callFailed(err, "list the projects", request.Context.Endpoint)
+			}
+			items = append(items, page.Items...)
+			if page.Pagination.NextCursor == "" {
+				cursor = ""
+				break
+			}
+			// A cursor that repeats itself would page forever: stop and say so.
+			if page.Pagination.NextCursor == cursor {
+				break
+			}
+			cursor = page.Pagination.NextCursor
 		}
-		if err := client.Get(ctx, "/projects", &listing); err != nil {
-			return result.Result{}, callFailed(err, "list the projects", request.Context.Endpoint)
+		if cursor != "" {
+			return result.Result{}, problem.New(problem.CategoryProductService, "intg.projects_paging",
+				"Choreo Cloud's Integration API kept answering the project list with another page").
+				WithRecovery("Retry the command. Report it if it keeps happening.")
 		}
 
 		report := result.New(ProjectsSchema).
-			With("count", "Projects", strconv.Itoa(len(listing.Items))).
+			With("count", "Projects", strconv.Itoa(len(items))).
 			WithColumn("name", "Name").
 			WithColumn("id", "ID").
 			WithColumn("pipeline", "Pipeline").
 			WithColumn("repository", "Repository").
 			WithColumn("state", "State")
-		for _, p := range listing.Items {
+		for _, p := range items {
 			report = report.WithRow(p.Name, p.ID, orDash(p.Pipeline), p.repository(), p.state())
 		}
 		next := "Run choreo intg project show <id> to see one project."
-		if len(listing.Items) == 0 {
+		if len(items) == 0 {
 			next = "This organization has no projects yet. Create one with choreo intg project create <name>."
 		}
 		return report.With(NextField, "Next", next), nil
