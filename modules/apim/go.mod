@@ -5,7 +5,7 @@ go 1.26.11
 require (
 	github.com/spf13/cobra v1.10.2
 	github.com/wso2/wso2-cli/sdk v0.6.0
-	go.yaml.in/yaml/v3 v3.0.5
+	go.yaml.in/yaml/v3 v3.0.6
 )
 
 require (
