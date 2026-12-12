@@ -295,7 +295,7 @@ and asks for each once.
 The token is opaque. Do not parse it, log it, persist it, or pass it in
 command-line arguments. `ExpiresAt` lets a module fail early; the audience
 enforces expiry regardless. The one command that returns a token as its result
-is one whose whole purpose is to hand it over (`choreo apim api get-token`), and it
+is one whose whole purpose is to hand it over (`choreo apim api token create`), and it
 says on standard error that the token is stored nowhere.
 
 A denial arrives as a typed problem and should be returned unchanged.

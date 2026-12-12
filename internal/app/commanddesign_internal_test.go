@@ -46,7 +46,7 @@ var actionVerbs = []string{
 	"list", "show", "create", "update", "delete",
 	"deploy", "invoke", "publish", "status",
 	"apply", "call", "chat", "export", "install", "login", "logout", "logs", "promote",
-	"redeploy", "rename", "run", "stop", "use",
+	"redeploy", "register", "rename", "run", "stop", "undeploy", "use",
 }
 
 var rejectedVerbs = map[string]string{
@@ -62,9 +62,9 @@ var rejectedVerbs = map[string]string{
 var descriptionVerbs = []string{
 	"add", "apply", "bring", "call", "change", "check", "create", "delete",
 	"deploy", "end", "export", "generate", "install", "invoke", "list", "log",
-	"manage", "open", "print", "promote", "publish", "read", "record",
-	"redeploy", "remove", "rename", "report", "restart", "run", "see",
-	"select", "send", "set", "show", "start", "stop", "take", "update", "use", "work",
+	"manage", "mint", "open", "print", "promote", "publish", "read", "record",
+	"redeploy", "register", "remove", "rename", "report", "restart", "run", "see",
+	"select", "send", "set", "show", "start", "stop", "take", "undeploy", "update", "use", "work",
 }
 
 // A flag that names where a secret is, rather than holding it, ends in one of
