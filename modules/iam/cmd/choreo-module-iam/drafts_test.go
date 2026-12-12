@@ -39,6 +39,7 @@ type laggingDraft struct {
 	before  string
 	after   string
 	dryRuns int
+	delay   time.Duration
 }
 
 func newLaggingDraft(t *testing.T, lag int, before, after string) *laggingDraft {
@@ -69,6 +70,11 @@ func newLaggingDraft(t *testing.T, lag int, before, after string) *laggingDraft 
 				return
 			}
 			draft.dryRuns++
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(draft.delay):
+			}
 			changes := draft.before
 			if draft.dryRuns > draft.lag {
 				changes = draft.after
@@ -372,6 +378,25 @@ func TestAppCreateStopsWaitingAtItsDeadlineAndStillReturnsTheSecret(t *testing.T
 	}
 	if draft.dryRuns > 1 {
 		t.Fatalf("the draft was read %d times past the deadline", draft.dryRuns)
+	}
+}
+
+func TestAppCreateCutsAnInFlightDraftReadAtItsDeadlineAndStillReturnsTheSecret(t *testing.T) {
+	draftMargin = draftDeadline - 300*time.Millisecond
+	t.Cleanup(func() { draftMargin = 20 * time.Second })
+	draft := newLaggingDraft(t, 100, "", appChange("added"))
+	draft.delay = 5 * time.Second
+	started := time.Now()
+	outcome := runApps(draft.URL, "shop", []string{"app", "create"}, "hello-client")
+	if outcome.Err != nil || outcome.Problem != nil || !strings.Contains(renderFields(outcome), "clientSecret=s3cret") {
+		t.Fatalf("err=%v problem=%+v\n%s", outcome.Err, outcome.Problem, renderFields(outcome))
+	}
+	draft.Close()
+	if draft.dryRuns != 1 {
+		t.Fatalf("the draft was read %d times, want the one cut short", draft.dryRuns)
+	}
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("the wait took %s past a 300ms deadline", elapsed)
 	}
 }
 
