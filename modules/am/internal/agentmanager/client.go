@@ -22,9 +22,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -126,6 +128,33 @@ func (c Client) do(ctx context.Context, method, path string, body, out any) erro
 	if err := json.Unmarshal(read, out); err != nil {
 		return fmt.Errorf("agentmanager: reading the answer to %s: %w", path, err)
 	}
+	return nil
+}
+
+// Reach reports whether Endpoint answers at all. Any HTTP answer, whatever
+// its status, proves the host resolves, accepts a connection and completes
+// TLS, which is all a probe of it asks. It presents no token: only the
+// transport is in question, and an observer's gateway answers an anonymous
+// request with a refusal. The error is the transport's own, without the
+// request it was made on, such as "tls: failed to verify certificate: ...".
+func (c Client) Reach(ctx context.Context) error {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, c.Endpoint, nil)
+	if err != nil {
+		return fmt.Errorf("agentmanager: building the request: %w", err)
+	}
+	client := c.HTTP
+	if client == nil {
+		client = &http.Client{Timeout: requestTimeout}
+	}
+	answer, err := client.Do(request)
+	if err != nil {
+		var failed *url.Error
+		if errors.As(err, &failed) {
+			return failed.Err
+		}
+		return err
+	}
+	_ = answer.Body.Close()
 	return nil
 }
 

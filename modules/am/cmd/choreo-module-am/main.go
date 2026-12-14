@@ -31,8 +31,10 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/wso2/wso2-cli/modules/am/internal/agentmanager"
 
 	"github.com/wso2/wso2-cli/sdk/cobratree"
 	"github.com/wso2/wso2-cli/sdk/module"
@@ -58,6 +60,10 @@ const NextField = "next"
 // deployment: a context maps it to whatever the deployment binds tokens to,
 // which on Choreo Cloud is the shared resource server urn:wso2:cloud.
 const AgentManagementAudience = "agent-management"
+
+// observerProbeTimeout bounds status's probe of the observer: a host that
+// does not answer within it is reported as not answering.
+const observerProbeTimeout = 10 * time.Second
 
 // moduleVersion is this module's own release version. A release injects it:
 //
@@ -106,7 +112,7 @@ func commands() *cobratree.Tree {
 	statusCommand := newCommand("status", "Report whether AI & Agent Management answers, and what to run first.",
 		"choreo am status")
 	cobratree.ResultFields(statusCommand, "endpoint", "organization", "project", "observer", "reachable",
-		NextField)
+		"observer_reachable", NextField)
 	root.AddCommand(statusCommand)
 
 	gatewayCommand := newCommand("gateway", "List the organization's gateways, where LLM providers are deployed.",
@@ -391,23 +397,26 @@ func organizationOf(request module.Request) string {
 //
 // Without a recorded product it answers from the context alone, so it says
 // how to record one. With one, it reads a single project, the cheapest call
-// that proves the API answers and this context's access is accepted.
+// that proves the API answers and this context's access is accepted, and then
+// probes the observer it prints, since logs are read from there: a context can
+// reach the API while recording an observer host that does not answer.
 func status(ctx context.Context, request module.Request) (result.Result, error) {
 	observer := "not recorded"
 	if request.Context.GatewayEndpoint != "" {
 		observer = request.Context.GatewayEndpoint
 	}
-	report := func(endpoint, reachable, next string) result.Result {
+	report := func(endpoint, reachable, observerReachable, next string) result.Result {
 		return result.New(StatusSchema).
 			With("endpoint", "Endpoint", endpoint).
 			With("organization", "Organization", organizationOf(request)).
 			With("project", "Project", orDash(request.Context.Project)).
 			With("observer", "Observer", observer).
 			With("reachable", "Reachable", reachable).
+			With("observer_reachable", "Observer reachable", observerReachable).
 			With(NextField, "Next", next)
 	}
 	if request.Context.Endpoint == "" {
-		return report("-", "not checked", recordProductRecovery), nil
+		return report("-", "not checked", "not checked", recordProductRecovery), nil
 	}
 	client, err := clientFor(ctx, request)
 	if err != nil {
@@ -423,5 +432,16 @@ func status(ctx context.Context, request module.Request) (result.Result, error) 
 	if request.Context.Project != "" {
 		next = "Run choreo am agent list to see the agents of the " + request.Context.Project + " project."
 	}
-	return report(request.Context.Endpoint, "yes", next), nil
+	if request.Context.GatewayEndpoint == "" {
+		return report(request.Context.Endpoint, "yes", "not checked", next), nil
+	}
+	probeContext, cancel := context.WithTimeout(ctx, observerProbeTimeout)
+	defer cancel()
+	probe := agentmanager.Client{Endpoint: request.Context.GatewayEndpoint, HTTP: client.HTTP}
+	if err := probe.Reach(probeContext); err != nil {
+		return report(request.Context.Endpoint, "yes", "no", "The observer did not answer ("+err.Error()+
+			"), so agent and build logs cannot be read: run choreo context product add am --replace --url "+
+			request.Context.Endpoint+" --gateway <observer URL> to record the right one."), nil
+	}
+	return report(request.Context.Endpoint, "yes", "yes", next), nil
 }

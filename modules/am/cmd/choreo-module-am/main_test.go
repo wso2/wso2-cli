@@ -19,6 +19,7 @@ package main
 import (
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -48,12 +49,12 @@ func TestStatusReportsAReachableProductAndPointsAtTheProjects(t *testing.T) {
 	for _, f := range outcome.Result.Fields {
 		names = append(names, f.Name)
 	}
-	if want := []string{"endpoint", "organization", "project", "observer", "reachable", NextField}; !slices.Equal(names,
-		want) {
+	if want := []string{"endpoint", "organization", "project", "observer", "reachable", "observer_reachable",
+		NextField}; !slices.Equal(names, want) {
 		t.Errorf("fields = %v, want %v", names, want)
 	}
 	for name, want := range map[string]string{"endpoint": stub.endpoint(), "organization": testOrganization,
-		"project": "-", "observer": stub.observer(), "reachable": "yes"} {
+		"project": "-", "observer": stub.observer(), "reachable": "yes", "observer_reachable": "yes"} {
 		if got, _ := field(outcome, name); got != want {
 			t.Errorf("%s = %q, want %q", name, got, want)
 		}
@@ -61,10 +62,86 @@ func TestStatusReportsAReachableProductAndPointsAtTheProjects(t *testing.T) {
 	if next, _ := field(outcome, NextField); !strings.Contains(next, "choreo project use <project>") {
 		t.Errorf("next = %q, want the shell's project selection", next)
 	}
-	if calls := stub.requests(); !slices.Equal(calls, []string{"GET " + basePath + "/orgs/acme/projects?limit=1"}) {
-		t.Errorf("calls = %v, want one cheap project read", calls)
+	if calls := stub.requests(); !slices.Equal(calls, []string{"GET " + basePath + "/orgs/acme/projects?limit=1",
+		"GET " + observerPath}) {
+		t.Errorf("calls = %v, want one cheap project read, then one probe of the observer", calls)
 	}
-	assertBearer(t, stub)
+	if tokens := stub.tokens(); !slices.Equal(tokens, []string{"Bearer test-token", ""}) {
+		t.Errorf("tokens = %q, want the brokered token on the API and none on the observer probe", tokens)
+	}
+}
+
+// TestStatusReportsAnObserverThatFailsTLS is the prod fault: the API answers
+// while the observer host the context records fails its TLS handshake.
+func TestStatusReportsAnObserverThatFailsTLS(t *testing.T) {
+	stub := newProductStub(t, map[string]stubRoute{
+		"/orgs/acme/projects?limit=1": {status: http.StatusOK, body: onePage},
+	})
+	untrusted := httptest.NewTLSServer(http.NotFoundHandler())
+	t.Cleanup(untrusted.Close)
+	recording := stub.recording()
+	recording.GatewayEndpoint = untrusted.URL
+
+	outcome := run(invocation{command: []string{"status"}, context: recording, access: granted()})
+
+	mustSucceed(t, outcome)
+	for name, want := range map[string]string{"observer": untrusted.URL, "reachable": "yes",
+		"observer_reachable": "no"} {
+		if got, _ := field(outcome, name); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+	next, _ := field(outcome, NextField)
+	for _, want := range []string{"certificate", "logs", "choreo context product add am --replace --url " +
+		stub.endpoint() + " --gateway <observer URL>"} {
+		if !strings.Contains(next, want) {
+			t.Errorf("next = %q, want it to contain %q", next, want)
+		}
+	}
+}
+
+func TestStatusReportsAnObserverThatRefusesTheConnection(t *testing.T) {
+	stub := newProductStub(t, map[string]stubRoute{
+		"/orgs/acme/projects?limit=1": {status: http.StatusOK, body: onePage},
+	})
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	recording := stub.recording()
+	recording.GatewayEndpoint = closed.URL
+
+	outcome := run(invocation{command: []string{"status"}, context: recording, access: granted()})
+
+	mustSucceed(t, outcome)
+	if got, _ := field(outcome, "observer_reachable"); got != "no" {
+		t.Errorf("observer_reachable = %q, want no", got)
+	}
+	if next, _ := field(outcome, NextField); !strings.Contains(next, "--gateway <observer URL>") {
+		t.Errorf("next = %q, want how to record the right observer", next)
+	}
+}
+
+// TestStatusCountsAnyObserverAnswerAsReachable: prod's observer gateway
+// answers an anonymous request with 403, which still proves the host answers.
+func TestStatusCountsAnyObserverAnswerAsReachable(t *testing.T) {
+	stub := newProductStub(t, map[string]stubRoute{
+		"/orgs/acme/projects?limit=1": {status: http.StatusOK, body: onePage},
+	})
+	refusing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	t.Cleanup(refusing.Close)
+	recording := stub.recording()
+	recording.GatewayEndpoint = refusing.URL
+
+	outcome := run(invocation{command: []string{"status"}, context: recording, access: granted()})
+
+	mustSucceed(t, outcome)
+	if got, _ := field(outcome, "observer_reachable"); got != "yes" {
+		t.Errorf("observer_reachable = %q, want yes", got)
+	}
+	if next, _ := field(outcome, NextField); !strings.Contains(next, "choreo project use <project>") {
+		t.Errorf("next = %q, want the shell's project selection", next)
+	}
 }
 
 func TestStatusWithAContextProjectPointsAtIt(t *testing.T) {
@@ -80,6 +157,9 @@ func TestStatusWithAContextProjectPointsAtIt(t *testing.T) {
 	if got, _ := field(outcome, "observer"); got != "not recorded" {
 		t.Errorf("observer = %q, want it reported as not recorded", got)
 	}
+	if got, _ := field(outcome, "observer_reachable"); got != "not checked" {
+		t.Errorf("observer_reachable = %q, want not checked", got)
+	}
 	if got, _ := field(outcome, "project"); got != "support" {
 		t.Errorf("project = %q, want the context's", got)
 	}
@@ -93,8 +173,10 @@ func TestStatusWithoutTheProductRecordedAnswersAndSaysHowToRecordIt(t *testing.T
 	outcome := run(invocation{command: []string{"status"}})
 
 	mustSucceed(t, outcome)
-	if got, _ := field(outcome, "reachable"); got != "not checked" {
-		t.Errorf("reachable = %q, want not checked", got)
+	for _, name := range []string{"reachable", "observer_reachable"} {
+		if got, _ := field(outcome, name); got != "not checked" {
+			t.Errorf("%s = %q, want not checked", name, got)
+		}
 	}
 	if next, _ := field(outcome, NextField); !strings.Contains(next, "choreo login") {
 		t.Errorf("next = %q, want the Cloud login", next)
