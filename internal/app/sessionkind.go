@@ -67,6 +67,13 @@ func (g kindGate) check(selected contexts.Selection) error {
 			return g.inline(selected.Context.Name)
 		}
 		return nil
+	case contexts.KindBasic:
+		// A password read from the environment is spent per command, like a
+		// client secret; only a stored one has a login and a logout.
+		if selected.Identity.Auth.PasswordVariable != "" && g.inline != nil {
+			return g.inline(selected.Context.Name)
+		}
+		return nil
 	case contexts.KindPAT:
 		return problem.New(problem.CategoryAuthPolicy, "auth.kind_not_implemented",
 			fmt.Sprintf("the %q context uses an authentication kind this release does not implement",

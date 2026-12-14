@@ -143,6 +143,8 @@ func (b *Broker) resolveSource(request Request) (source, error) {
 			return assertionSource{session: source, grant: *product.Grant}, nil
 		}
 		return source, nil
+	case contexts.KindBasic:
+		return b.basicSource(request)
 	case contexts.KindPAT:
 		return nil, denial("auth.kind_not_implemented",
 			fmt.Sprintf("the %q context uses an authentication kind this release does not implement",

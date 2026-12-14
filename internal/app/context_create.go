@@ -40,6 +40,8 @@ type contextCreateFlags struct {
 	scopesSet                  bool
 	device                     bool
 	clientSecretVariable       string
+	basic                      bool
+	username, passwordVariable string
 	organization, project      string
 	use, noInstall             bool
 	noInput                    bool
@@ -63,6 +65,9 @@ func (s Shell) contextCreateCommand() *cobra.Command {
 		Args: atMostOneArgument(contextCreateUsage),
 		RunE: func(command *cobra.Command, args []string) error {
 			flags.scopesSet = command.Flags().Changed("scopes")
+			if flags.passwordVariable != "" {
+				flags.basic = true
+			}
 			flags.issuerIDSet = command.Flags().Changed("issuer-id")
 			name := ""
 			if len(args) == 1 {
@@ -71,7 +76,7 @@ func (s Shell) contextCreateCommand() *cobra.Command {
 			// The wizard sets up a Thunder context, so a provider named
 			// otherwise is created from its flags.
 			wizardProvider := flags.provider == "" || flags.provider == contexts.ProviderThunder
-			if flags.loginProduct == "" && flags.issuer == "" && flags.url == "" && wizardProvider {
+			if flags.loginProduct == "" && flags.issuer == "" && flags.url == "" && wizardProvider && !flags.basic {
 				if may, _ := s.mayPrompt(flags.noInput); may {
 					return s.contextCreateWizard(command, name, flags)
 				}
@@ -100,6 +105,12 @@ func (s Shell) contextCreateCommand() *cobra.Command {
 	f.BoolVar(&flags.device, "device", false, "Log in with a device code instead of the browser.")
 	f.StringVar(&flags.clientSecretVariable, "client-secret-variable", "",
 		"The environment variable holding a client secret: the context logs in with client credentials.")
+	f.BoolVar(&flags.basic, "basic", false,
+		"Log in to Agent Manager (--login-product am) with a username and password. Experimental.")
+	f.StringVar(&flags.username, "username", "", "The Agent Manager user a --basic context signs in as.")
+	f.StringVar(&flags.passwordVariable, "password-variable", "",
+		"The environment variable holding the --basic password, for a context with no login step. "+
+			"Implies --basic.")
 	f.StringVar(&flags.organization, "organization", "", "Run commands within this organization.")
 	f.StringVar(&flags.project, "project", "", "Narrow the target to this project inside the organization.")
 	f.BoolVar(&flags.use, "use", false, "Select the new context.")
@@ -120,7 +131,9 @@ func (s Shell) contextCreate(command *cobra.Command, name string, flags contextC
 		return err
 	}
 	if flags.url != "" && flags.loginProduct == "" && flags.issuer == "" {
-		if flags.loginProduct, err = s.defaultLoginProduct(); err != nil {
+		if flags.basic {
+			flags.loginProduct = contexts.BasicProduct
+		} else if flags.loginProduct, err = s.defaultLoginProduct(); err != nil {
 			return err
 		}
 	}
@@ -143,6 +156,9 @@ func (s Shell) contextCreate(command *cobra.Command, name string, flags contextC
 	}
 
 	login := contexts.Login{Kind: contexts.KindOAuthBrowser, ClientID: flags.clientID, Provider: flags.provider}
+	if flags.basic {
+		return s.contextCreateBasic(mode, root, name, flags)
+	}
 	switch {
 	case flags.device:
 		login.Kind = contexts.KindOAuthDevice
@@ -283,6 +299,9 @@ func checkContextCreateFlags(name string, flags contextCreateFlags) error {
 	if err := refuseContextName(name); err != nil {
 		return err
 	}
+	if err := checkBasicFlags(flags); err != nil {
+		return err
+	}
 	switch {
 	case flags.loginProduct != "" && flags.issuer != "":
 		return problem.New(problem.CategoryUsage, "shell.conflicting_arguments",
@@ -386,12 +405,32 @@ type contextCreated struct {
 	Organization string   `json:"organization"`
 	Project      string   `json:"project"`
 	Selected     bool     `json:"selected"`
+	// Username and PasswordVariable are a basic context's, empty otherwise.
+	Username         string `json:"username,omitempty"`
+	PasswordVariable string `json:"passwordVariable,omitempty"`
 	// Installed is the version of the login product this command installed,
 	// empty when it was installed already or there is none.
 	Installed string `json:"installed"`
 }
 
 func (c contextCreated) fields() [][2]string {
+	if c.Kind == contexts.KindBasic {
+		password := "stored by choreo login"
+		if c.PasswordVariable != "" {
+			password = "env: " + c.PasswordVariable
+		}
+		return [][2]string{
+			{"Context", c.Context},
+			{"Type", c.Type},
+			{"Login", c.Kind + " (experimental)"},
+			{"Username", c.Username},
+			{"Password", password},
+			{"Products", strings.Join(c.Products, ", ")},
+			{"Organization", c.Organization},
+			{"Project", c.Project},
+			{"Selected", yesNo(c.Selected)},
+		}
+	}
 	return [][2]string{
 		{"Context", c.Context},
 		{"Type", c.Type},
@@ -412,6 +451,11 @@ func (c contextCreated) next() string {
 		context = ""
 	}
 	switch {
+	case c.Kind == contexts.KindBasic && c.PasswordVariable != "":
+		return fmt.Sprintf("Set %s to the password, then run choreo %s status%s.", c.PasswordVariable,
+			contexts.BasicProduct, context)
+	case c.Kind == contexts.KindBasic:
+		return fmt.Sprintf("Run choreo login%s to store the password.", context)
 	case c.Kind == contexts.KindClientCredentials:
 		return fmt.Sprintf("Run choreo context product add <product> --url <url>%s to add what it reaches.", context)
 	case c.LoginProduct == "":

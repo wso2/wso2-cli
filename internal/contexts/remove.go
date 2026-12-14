@@ -63,9 +63,11 @@ func (c Context) WithoutRecord(key string) (Context, bool) {
 
 // Sessions is every session the context holds a reference for, once each: the
 // login session first, then each product and gateway session of its own. An
-// exchanged or inline record holds none and is not listed.
+// exchanged or inline record holds none and is not listed. A basic context
+// lists its stored password, when it reads one, as its one session.
 func (c Context) Sessions() []ProductAccess {
-	if c.Login.Kind == KindClientCredentials || c.synthetic {
+	if c.Login.Kind == KindClientCredentials || c.synthetic ||
+		(c.Login.Kind == KindBasic && c.CredentialRef == "") {
 		return nil
 	}
 	var sessions []ProductAccess

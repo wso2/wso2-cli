@@ -249,6 +249,9 @@ func (c inputContext) validate() error {
 			return inputProblem(fmt.Sprintf("logs the context %q in through the %q product, which it does "+
 				"not list under products", c.Name, c.Login.Product))
 		}
+	case c.Login.Kind == contexts.KindBasic || c.Login.Username != "" || c.Login.PasswordVariable != "":
+		// A basic login names no issuer; the document's own validation
+		// holds it to the am product.
 	case c.Login.Issuer == "" || c.Login.ClientID == "":
 		return inputProblem(fmt.Sprintf("gives the context %q neither a login product nor an issuer and "+
 			"client id to log in through", c.Name))
@@ -284,9 +287,15 @@ func (c inputContext) resolve(lookup descriptorLookup) (contexts.Context, error)
 	login := c.Login
 	if login.Kind == "" {
 		login.Kind = contexts.KindOAuthBrowser
-		if login.ClientSecretVariable != "" {
+		switch {
+		case login.ClientSecretVariable != "":
 			login.Kind = contexts.KindClientCredentials
+		case login.Username != "" || login.PasswordVariable != "":
+			login.Kind = contexts.KindBasic
 		}
+	}
+	if login.Kind == contexts.KindBasic {
+		return c.resolveBasic(login)
 	}
 	products := map[string]contexts.Product{}
 	if login.Product != "" {
@@ -341,6 +350,33 @@ func (c inputContext) resolve(lookup descriptorLookup) (contexts.Context, error)
 		resolved.Products = products
 	}
 	return resolved.Freeze(), nil
+}
+
+// resolveBasic builds a basic context as the file states it: no descriptor
+// has defaults for a password login, so every product is taken as written
+// and the document's own validation refuses what a basic context may not
+// reach.
+func (c inputContext) resolveBasic(login contexts.Login) (contexts.Context, error) {
+	if login.Product == "" {
+		login.Product = contexts.BasicProduct
+	}
+	resolved := contexts.Context{
+		Name: c.Name, Type: c.Type, Login: login, Organization: c.Organization, Project: c.Project,
+	}
+	if resolved.Type == "" {
+		resolved.Type = contexts.TypeOnprem
+	}
+	for _, namespace := range slices.Sorted(maps.Keys(c.Products)) {
+		product, err := resolveProduct(namespace, nil, c.Products[namespace].spec(), resolved)
+		if err != nil {
+			return contexts.Context{}, err
+		}
+		if resolved.Products == nil {
+			resolved.Products = map[string]contexts.Product{}
+		}
+		resolved.Products[namespace] = product
+	}
+	return resolved, nil
 }
 
 // spec is the input product as the resolver reads it.
@@ -450,7 +486,8 @@ func (s Shell) contextApply(command *cobra.Command, flags applyFlags) error {
 			default:
 				context.CredentialRef = document.NewCredentialRef(context.Name)
 			}
-			if context.Login.Kind == contexts.KindClientCredentials {
+			if context.Login.Kind == contexts.KindClientCredentials ||
+				(context.Login.Kind == contexts.KindBasic && context.Login.PasswordVariable != "") {
 				context.CredentialRef = ""
 			} else if context.CredentialRef == "" {
 				context.CredentialRef = document.NewCredentialRef(context.Name)

@@ -161,13 +161,18 @@ func (s Shell) whoami(command *cobra.Command) error {
 		report.reportedOrganization = organizationOf(nil, selected.Context.Organization)
 
 		store := session.Store{StateRoot: root}
-		if selected.Identity.Auth.Kind == contexts.KindClientCredentials {
+		switch selected.Identity.Auth.Kind {
+		case contexts.KindBasic:
+			if err := basicWhoami(store, selected, &report); err != nil {
+				return err
+			}
+		case contexts.KindClientCredentials:
 			// A client-credentials identity holds no bare session at all —
 			// there is no credential reference to load one under — so it
 			// reports the inline state rather than "none", which would
 			// invite a choreo login step this identity never takes.
 			report.Session, report.Recovery = whoamiSessionInline, ""
-		} else {
+		default:
 			stored, sessionErr := store.Load(selected.Identity.Auth.CredentialRef)
 			switch {
 			case sessionErr != nil && isNoSession(sessionErr):
@@ -201,6 +206,8 @@ func (s Shell) whoami(command *cobra.Command) error {
 			entry := whoamiProduct{Namespace: access.Namespace, Strategy: access.Strategy, Session: whoamiSessionNone}
 			if access.Strategy == contexts.StrategyInline {
 				entry.Session = whoamiSessionInline
+			} else if access.Strategy == contexts.StrategyBasic {
+				entry.Session, entry.SessionExpiry = report.Session, report.SessionExpiry
 			} else if access.Strategy == contexts.StrategyExchanged {
 				entry.Session = whoamiSessionExchanged
 			} else if stored, err := store.Load(access.SessionRef); err == nil {
@@ -294,6 +301,10 @@ type whoamiReport struct {
 	Configured bool   `json:"configured"`
 	Context    string `json:"context"`
 	Issuer     string `json:"issuer"`
+	// Kind and Username are reported for a basic context, which has no
+	// identity token to say who is signed in.
+	Kind     string `json:"kind,omitempty"`
+	Username string `json:"username,omitempty"`
 	reportedOrganization
 	// Subject is unknownSubject for a pre-R6 session, and empty when there is
 	// no session at all — see whoamiSessionNone.
@@ -355,6 +366,14 @@ type whoamiProduct struct {
 // rendering, for a script or a reader diagnosing a sign-in, rather than making
 // the one question most people ask answer in eight rows.
 func (w whoamiReport) fields() [][2]string {
+	if w.Kind == contexts.KindBasic {
+		return [][2]string{
+			{"Context", w.Context},
+			{"Login", contexts.KindBasic + " (experimental)"},
+			{"Username", w.Username},
+			{"Status", w.status()},
+		}
+	}
 	fields := [][2]string{
 		{"Context", w.Context},
 		{"Email", signedInAs(w.Email, w.Name, w.Subject)},
@@ -373,6 +392,9 @@ func (w whoamiReport) status() string {
 	case whoamiSessionExpired:
 		return "session expired"
 	case whoamiSessionInline:
+		if w.Kind == contexts.KindBasic {
+			return "password from the environment, no login needed"
+		}
 		return "machine credentials, no login needed"
 	default:
 		return "not logged in"
@@ -382,4 +404,27 @@ func (w whoamiReport) status() string {
 // next is the recovery, which the table prints as its trailing next step.
 func (w whoamiReport) next() string {
 	return w.Recovery
+}
+
+// basicWhoami reports a basic context: its username, and whether a password
+// is stored for the url and username it names now. A password read from the
+// environment is spent per command, like a client secret.
+func basicWhoami(store session.Store, selected contexts.Selection, report *whoamiReport) error {
+	auth := selected.Identity.Auth
+	report.Kind, report.Username = contexts.KindBasic, auth.Username
+	if auth.PasswordVariable != "" {
+		report.Session, report.Recovery = whoamiSessionInline, ""
+		return nil
+	}
+	stored, err := store.LoadPassword(auth.CredentialRef)
+	if err != nil && !isNoSession(err) {
+		return err
+	}
+	if err == nil && stored.URL == selected.Identity.Products[contexts.BasicProduct].Endpoint &&
+		stored.Username == auth.Username {
+		report.Session, report.SessionExpiry, report.Recovery = whoamiSessionPresent, sessionExpiryNotStated, ""
+		return nil
+	}
+	report.Recovery = fmt.Sprintf("Run choreo login --context %s to store the password.", selected.Context.Name)
+	return nil
 }

@@ -158,6 +158,9 @@ func (s Shell) login(flags loginFlags) error {
 	if err != nil {
 		return err
 	}
+	if selected.Identity.Auth.Kind == contexts.KindBasic {
+		return s.loginBasic(selected, flags)
+	}
 	outcome, err := s.establishAndStore(selected, flags)
 	var notAllowed oauthflow.DeviceGrantNotAllowed
 	if err != nil && flags.device && flags.cloudCreated && errors.As(err, &notAllowed) {

@@ -268,3 +268,29 @@ func TestConfirmFailsClosed(t *testing.T) {
 		t.Errorf("hint not shown:\n%s", out)
 	}
 }
+
+func TestPasswordReadsTheLineAsTypedAndNeverEchoesIt(t *testing.T) {
+	prompter, out := linePrompter("  pass word \r\nnext\n")
+	answer, err := prompter.Password("Password for admin at localhost:9000")
+	if err != nil || answer != "  pass word " {
+		t.Fatalf("Password = %q, %v; want the line with its spaces", answer, err)
+	}
+	if !strings.HasPrefix(out.String(), "Password for admin at localhost:9000: ") {
+		t.Errorf("the prompt reads %q", out)
+	}
+	if strings.Contains(out.String(), "pass word") {
+		t.Errorf("the password was echoed: %q", out)
+	}
+	if next, _ := prompter.Input("Next", "", nil); next != "next" {
+		t.Errorf("the next answer was swallowed: %q", next)
+	}
+}
+
+func TestPasswordRefusesAnEmptyAnswer(t *testing.T) {
+	for _, input := range []string{"", "\n"} {
+		prompter, _ := linePrompter(input)
+		if _, err := prompter.Password("Password"); !errors.Is(err, wizard.ErrNoAnswer) {
+			t.Errorf("input %q: err = %v, want ErrNoAnswer", input, err)
+		}
+	}
+}

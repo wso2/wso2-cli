@@ -67,6 +67,9 @@ type Prompter interface {
 	// Confirm asks a yes/no question. Only y or yes is a yes, and an empty
 	// answer or end of input takes fallback.
 	Confirm(title string, fallback bool) (bool, error)
+	// Password asks title and returns the answer as typed, untrimmed, never
+	// echoing it. An empty answer or end of input is ErrNoAnswer.
+	Password(title string) (string, error)
 }
 
 // New returns a Prompter that reads from in and writes to out, drawing forms

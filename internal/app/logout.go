@@ -101,6 +101,9 @@ func (s Shell) logout(flags logoutFlags) error {
 			revocation: oauthflow.RevocationNotAttempted, browserSession: browserSessionUnaffected,
 		})
 	}
+	if selected.Identity.Auth.Kind == contexts.KindBasic {
+		return s.logoutBasic(flags, selected)
+	}
 
 	root, err := s.stateRoot()
 	if err != nil {
@@ -172,6 +175,30 @@ func (s Shell) logout(flags logoutFlags) error {
 	ended.browserSession, ended.signOutURLs = s.endBrowserSessions(flags, accesses, signOuts,
 		selected.Context.Login.Kind == contexts.KindOAuthDevice)
 
+	return s.reportLogout(flags.mode, selected, ended)
+}
+
+// logoutBasic removes a basic context's stored password. Nothing is revoked
+// and no browser is involved: the password was only ever spent at Agent
+// Manager's token route, and the tokens it minted lived for one command.
+func (s Shell) logoutBasic(flags logoutFlags, selected contexts.Selection) error {
+	ended := logoutOutcome{revocation: oauthflow.RevocationNotAttempted,
+		browserSession: browserSessionUnaffected, password: true}
+	if ref := selected.Identity.Auth.CredentialRef; ref != "" {
+		root, err := s.stateRoot()
+		if err != nil {
+			return err
+		}
+		store := session.Store{StateRoot: root}
+		err = store.WithLock(ref, func() error {
+			removed, err := store.Delete(ref)
+			ended.sessionEnded = removed
+			return err
+		})
+		if err != nil {
+			return err
+		}
+	}
 	return s.reportLogout(flags.mode, selected, ended)
 }
 
@@ -395,6 +422,9 @@ type logoutOutcome struct {
 	// signOutURLs are the sign-out pages a device-code context's JSON report
 	// carries, since there is nowhere else to print them.
 	signOutURLs []string
+	// password says what was ended is a basic context's stored password,
+	// which no provider holds a copy of.
+	password bool
 }
 
 // isNoSession reports whether the error is the store saying there is nothing
@@ -442,7 +472,12 @@ func (s Shell) reportLogout(mode output.Mode, selected contexts.Selection,
 		return output.Report(s.Streams.Out, mode, reported)
 	}
 	headline := fmt.Sprintf("\nNo session was stored for the %q context.\n", selected.Context.Name)
-	if ended.sessionEnded {
+	switch {
+	case ended.password && ended.sessionEnded:
+		headline = fmt.Sprintf("\nRemoved the stored password for the %q context.\n", selected.Context.Name)
+	case ended.password:
+		headline = fmt.Sprintf("\nNo password was stored for the %q context.\n", selected.Context.Name)
+	case ended.sessionEnded:
 		headline = fmt.Sprintf("\nEnded the session for the %q context.\n", selected.Context.Name)
 	}
 	if _, err := fmt.Fprint(s.Streams.Out, headline); err != nil {
@@ -464,6 +499,9 @@ func (s Shell) reportLogout(mode output.Mode, selected contexts.Selection,
 func logoutNotes(ended logoutOutcome) []string {
 	var notes []string
 	switch {
+	case ended.password:
+		// A password is not a grant the deployment issued, so there is
+		// nothing for it to revoke.
 	case !ended.sessionEnded:
 		// Nothing was revoked because nothing was there to revoke. Explaining
 		// the revocation outcome here would describe a request never made.

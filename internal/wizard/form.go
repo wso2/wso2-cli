@@ -71,6 +71,27 @@ func (p formPrompter) Input(title, fallback string, validate func(string) error)
 	return orDefault(answer, fallback), nil
 }
 
+func (p formPrompter) Password(title string) (string, error) {
+	var answer string
+	field := huh.NewInput().
+		Title(title).
+		EchoMode(huh.EchoModePassword).
+		Validate(func(typed string) error {
+			if typed == "" {
+				return errEmpty
+			}
+			return nil
+		}).
+		Value(&answer)
+	if err := p.run(field); err != nil {
+		return "", err
+	}
+	if answer == "" {
+		return "", ErrNoAnswer
+	}
+	return answer, nil
+}
+
 // Confirm is a select of Yes and No rather than huh's confirm buttons, so a
 // yes/no question is answered the same way as every other choice. Filtering
 // two options helps nobody, so its key and hint are left out: the binding has

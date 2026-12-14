@@ -1,0 +1,271 @@
+// Copyright (c) 2026, WSO2 LLC. (https://www.wso2.com).
+//
+// WSO2 LLC. licenses this file to you under the Apache License,
+// Version 2.0 (the "License"); you may not use this file except
+// in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+package app_test
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/wso2/wso2-cli/internal/app"
+	"github.com/wso2/wso2-cli/internal/auth/fakeagentmanager"
+	"github.com/wso2/wso2-cli/internal/auth/session"
+	"github.com/wso2/wso2-cli/internal/contexts"
+	"github.com/wso2/wso2-cli/internal/exit"
+	"github.com/wso2/wso2-cli/internal/modules/fixture"
+)
+
+const (
+	amUser     = "admin"
+	amPassword = "canary-am-password-5d20"
+)
+
+// basicShell is a context shell with a fake Agent Manager and the am
+// product installed.
+func basicShell(t *testing.T) (app.Shell, *fakeagentmanager.Server) {
+	t.Helper()
+	shell, _, _ := newContextShell(t)
+	installFixture(t, shell, fixture.Module{Namespace: contexts.BasicProduct, Version: "0.1.0",
+		AuthAudiences: []string{"agent-management"}})
+	return shell, fakeagentmanager.New(t, fakeagentmanager.Options{Username: amUser, Password: amPassword})
+}
+
+func createBasic(t *testing.T, shell app.Shell, amURL string, extra ...string) {
+	t.Helper()
+	mustRun(t, shell, append([]string{"context", "create", "local-am", "--login-product", "am",
+		"--url", amURL, "--basic", "--username", amUser, "--use"}, extra...)...)
+}
+
+func storedPassword(t *testing.T, shell app.Shell) (session.Password, bool) {
+	t.Helper()
+	found, _ := loadDocument(t, shell).Find("local-am")
+	password, err := session.Store{StateRoot: shell.StateRoot}.LoadPassword(found.CredentialRef)
+	return password, err == nil
+}
+
+func requireNoPassword(t *testing.T, texts ...string) {
+	t.Helper()
+	for _, text := range texts {
+		if strings.Contains(text, amPassword) {
+			t.Fatalf("the password was written out:\n%s", text)
+		}
+	}
+}
+
+func TestContextCreateWritesABasicContext(t *testing.T) {
+	shell, am := basicShell(t)
+	out := mustRun(t, shell, "context", "create", "local-am", "--login-product", "am",
+		"--url", am.URL+"/", "--basic", "--username", amUser)
+	found, ok := loadDocument(t, shell).Find("local-am")
+	if !ok || found.Login.Kind != contexts.KindBasic || found.Login.Username != amUser ||
+		found.CredentialRef == "" || found.Login.PasswordVariable != "" {
+		t.Fatalf("the context is %+v", found)
+	}
+	if found.Products["am"].Endpoint != am.URL {
+		t.Errorf("the am url is %q", found.Products["am"].Endpoint)
+	}
+	if !strings.Contains(out, "experimental") {
+		t.Errorf("the kind is not marked experimental:\n%s", out)
+	}
+}
+
+func TestPasswordVariableImpliesBasicAndStoresNothing(t *testing.T) {
+	shell, am := basicShell(t)
+	mustRun(t, shell, "context", "create", "ci-am", "--url", am.URL, "--username", amUser,
+		"--password-variable", "AM_PASSWORD")
+	found, _ := loadDocument(t, shell).Find("ci-am")
+	if found.Login.Kind != contexts.KindBasic || found.Login.PasswordVariable != "AM_PASSWORD" ||
+		found.CredentialRef != "" || found.Login.Product != "am" {
+		t.Fatalf("the context is %+v", found)
+	}
+}
+
+func TestContextCreateRefusesABasicLineItCannotWrite(t *testing.T) {
+	cases := map[string][]string{
+		"no username":             {"--url", "http://localhost:9000", "--basic"},
+		"plain http off loopback": {"--url", "http://am.example:9000", "--basic", "--username", amUser},
+		"another login product":   {"--login-product", "iam", "--url", "http://localhost:9000", "--basic", "--username", amUser},
+		"a client secret":         {"--url", "http://localhost:9000", "--basic", "--username", amUser, "--client-secret-variable", "S"},
+		"a value for a variable":  {"--url", "http://localhost:9000", "--username", amUser, "--password-variable", "hunter2"},
+		"a username alone":        {"--login-product", "iam", "--url", "http://localhost:9000", "--username", amUser},
+	}
+	for name, args := range cases {
+		t.Run(name, func(t *testing.T) {
+			shell, _ := basicShell(t)
+			code, out, errOut := run(t, shell, append([]string{"context", "create", "x"}, args...)...)
+			if code != exit.Usage {
+				t.Fatalf("exit %d, want usage: %s%s", code, out, errOut)
+			}
+			if strings.Contains(errOut, "hunter2") {
+				t.Errorf("the refusal echoes the value: %s", errOut)
+			}
+		})
+	}
+}
+
+func TestLoginProvesThePasswordThenStoresIt(t *testing.T) {
+	shell, am := basicShell(t)
+	createBasic(t, shell, am.URL)
+	shell.Reader = strings.NewReader(amPassword + "\n")
+	code, out, errOut := run(t, shell, "login", "--context", "local-am")
+	if code != exit.OK {
+		t.Fatalf("exit %d: %s%s", code, out, errOut)
+	}
+	host := strings.TrimPrefix(am.URL, "http://")
+	if !strings.Contains(errOut, fmt.Sprintf("Password for %s at %s: ", amUser, host)) {
+		t.Errorf("the prompt does not name the user and host:\n%s", errOut)
+	}
+	if !strings.Contains(out, "experimental") || !strings.Contains(out, "logged in") {
+		t.Errorf("the report is:\n%s", out)
+	}
+	requireNoPassword(t, out, errOut)
+	if am.TokenRequests() != 1 {
+		t.Errorf("Agent Manager was asked %d times, want once to prove the password", am.TokenRequests())
+	}
+	stored, ok := storedPassword(t, shell)
+	if !ok || stored.Password != amPassword || stored.URL != am.URL || stored.Username != amUser {
+		t.Fatalf("stored %+v, %v", stored, ok)
+	}
+}
+
+func TestAWrongPasswordIsRefusedAndNothingIsStored(t *testing.T) {
+	shell, am := basicShell(t)
+	createBasic(t, shell, am.URL)
+	shell.Reader = strings.NewReader("wrong\n")
+	code, out, errOut := run(t, shell, "login", "--context", "local-am")
+	if code != exit.AuthPolicy || !strings.Contains(errOut, "auth.credential_unavailable") {
+		t.Fatalf("exit %d: %s%s", code, out, errOut)
+	}
+	if _, ok := storedPassword(t, shell); ok {
+		t.Fatal("a wrong password was stored")
+	}
+}
+
+func TestLoginUnderNoInputWithNoStoredPasswordNamesBothWaysIn(t *testing.T) {
+	shell, am := basicShell(t)
+	createBasic(t, shell, am.URL)
+	code, _, errOut := run(t, shell, "login", "--context", "local-am", "--no-input")
+	if code != exit.AuthPolicy || !strings.Contains(errOut, "choreo login") ||
+		!strings.Contains(errOut, "--password-variable") {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if am.TokenRequests() != 0 {
+		t.Error("Agent Manager was asked without a password")
+	}
+}
+
+func TestAPasswordVariableContextNeedsNoLogin(t *testing.T) {
+	shell, am := basicShell(t)
+	mustRun(t, shell, "context", "create", "ci-am", "--url", am.URL, "--username", amUser,
+		"--password-variable", "AM_PASSWORD")
+	code, _, errOut := run(t, shell, "login", "--context", "ci-am")
+	if code != exit.AuthPolicy {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	requireRefusal(t, errOut, "auth.login_not_required")
+}
+
+func TestLogoutRemovesTheStoredPassword(t *testing.T) {
+	shell, am := basicShell(t)
+	createBasic(t, shell, am.URL)
+	shell.Reader = strings.NewReader(amPassword + "\n")
+	mustRun(t, shell, "login", "--context", "local-am")
+	out := mustRun(t, shell, "logout", "--context", "local-am")
+	if _, ok := storedPassword(t, shell); ok {
+		t.Fatal("the password survived logout")
+	}
+	if !strings.Contains(out, "Removed the stored password") {
+		t.Errorf("the report is:\n%s", out)
+	}
+}
+
+func TestApplyingAFileThatMovesTheURLEndsTheStoredPasswordAfterAsking(t *testing.T) {
+	redefined := func(amURL string) string {
+		return fmt.Sprintf(`{"contexts": [{"name": "local-am", "login": {"kind": "basic", "username": %q},
+  "products": {"am": {"url": %q}}}]}`, amUser, amURL)
+	}
+	for _, answer := range []string{"n", "y"} {
+		t.Run("answered "+answer, func(t *testing.T) {
+			shell, am := basicShell(t)
+			createBasic(t, shell, am.URL)
+			shell.Reader = strings.NewReader(amPassword + "\n")
+			mustRun(t, shell, "login", "--context", "local-am")
+
+			file := writeFile(t, redefined("https://am.elsewhere.example"))
+			shell.Reader = strings.NewReader(answer + "\n")
+			code, out, errOut := run(t, shell, "context", "apply", "-f", file, "--no-install")
+			if !strings.Contains(errOut, "?") || !strings.Contains(errOut, "1 session") {
+				t.Fatalf("nothing was asked:\n%s%s", out, errOut)
+			}
+			_, stored := storedPassword(t, shell)
+			found, _ := loadDocument(t, shell).Find("local-am")
+			if answer == "n" {
+				if code != exit.Usage || !stored || found.Products["am"].Endpoint != am.URL {
+					t.Fatalf("a declined apply changed something: exit %d, stored %v, %+v", code, stored, found)
+				}
+				return
+			}
+			if code != exit.OK {
+				t.Fatalf("exit %d: %s%s", code, out, errOut)
+			}
+			if stored {
+				t.Fatal("the password survived the url it was bound to")
+			}
+			if found.Products["am"].Endpoint != "https://am.elsewhere.example" {
+				t.Fatalf("the context was not replaced: %+v", found)
+			}
+		})
+	}
+}
+
+func TestApplyingTheSameBasicContextKeepsThePassword(t *testing.T) {
+	shell, am := basicShell(t)
+	createBasic(t, shell, am.URL)
+	shell.Reader = strings.NewReader(amPassword + "\n")
+	mustRun(t, shell, "login", "--context", "local-am")
+	file := writeFile(t, fmt.Sprintf(`{"contexts": [{"name": "local-am", "login": {"kind": "basic",
+  "username": %q}, "products": {"am": {"url": %q}}}]}`, amUser, am.URL))
+	shell.Reader = failIfReadReader{t}
+	mustRun(t, shell, "context", "apply", "-f", file, "--no-install")
+	if _, ok := storedPassword(t, shell); !ok {
+		t.Fatal("an unchanged apply ended the password")
+	}
+}
+
+func TestWhoamiAndContextShowNameTheKindAndUsername(t *testing.T) {
+	shell, am := basicShell(t)
+	createBasic(t, shell, am.URL)
+	for _, command := range [][]string{{"whoami"}, {"context", "show"}} {
+		out := mustRun(t, shell, command...)
+		if !strings.Contains(out, contexts.KindBasic) || !strings.Contains(out, amUser) {
+			t.Errorf("%v does not name the kind and username:\n%s", command, out)
+		}
+	}
+}
+
+func TestABasicContextRefusesAnotherProductNamingItsKind(t *testing.T) {
+	shell, am := basicShell(t)
+	createBasic(t, shell, am.URL)
+	code, out, errOut := run(t, shell, "context", "product", "add", "reference", "--url",
+		"https://reference.example", "--audience", "reference", "--context", "local-am")
+	if code == exit.OK || !strings.Contains(errOut, "basic") {
+		t.Fatalf("exit %d: %s%s", code, out, errOut)
+	}
+	if found, _ := loadDocument(t, shell).Find("local-am"); len(found.Products) != 1 {
+		t.Fatalf("the product was recorded: %+v", found.Products)
+	}
+}
