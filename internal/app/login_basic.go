@@ -69,7 +69,7 @@ func (s Shell) loginBasic(selected contexts.Selection, flags loginFlags) error {
 	s.log.Debug("proving a password at Agent Manager", "context", name, "url", binding.URL,
 		"username", binding.Username)
 	if _, err := auth.MintBasic(ctx, trustedhttp.Client(nil), binding.URL, binding.Username, password,
-		time.Now()); err != nil {
+		time.Now); err != nil {
 		if errors.Is(err, auth.ErrBasicRejected) {
 			return problem.New(problem.CategoryAuthPolicy, "auth.credential_unavailable",
 				fmt.Sprintf("Agent Manager did not accept the password for %s, so nothing was stored",

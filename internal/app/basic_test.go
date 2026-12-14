@@ -18,6 +18,7 @@ package app_test
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 
@@ -26,6 +27,7 @@ import (
 	"github.com/wso2/wso2-cli/internal/auth/session"
 	"github.com/wso2/wso2-cli/internal/contexts"
 	"github.com/wso2/wso2-cli/internal/exit"
+	"github.com/wso2/wso2-cli/internal/modules"
 	"github.com/wso2/wso2-cli/internal/modules/fixture"
 )
 
@@ -40,7 +42,10 @@ func basicShell(t *testing.T) (app.Shell, *fakeagentmanager.Server) {
 	t.Helper()
 	shell, _, _ := newContextShell(t)
 	installFixture(t, shell, fixture.Module{Namespace: contexts.BasicProduct, Version: "0.1.0",
-		AuthAudiences: []string{"agent-management"}})
+		AuthAudiences: []string{"agent-management"}, CommandTree: guidedTree(), Product: &modules.ProductDescriptor{
+			Audience: modules.AudienceResource, Scopes: []string{"amp:agent:read"},
+			Grant: contexts.GrantExchange, Gateway: &modules.GatewayDescriptor{Audience: modules.AudienceResource},
+		}})
 	return shell, fakeagentmanager.New(t, fakeagentmanager.Options{Username: amUser, Password: amPassword})
 }
 
@@ -300,5 +305,77 @@ func TestABasicContextRefusesAnotherProductNamingItsKind(t *testing.T) {
 	}
 	if found, _ := loadDocument(t, shell).Find("local-am"); len(found.Products) != 1 {
 		t.Fatalf("the product was recorded: %+v", found.Products)
+	}
+}
+
+func TestReplacingTheAmRecordKeepsItDirectAndEndsAPasswordItMoved(t *testing.T) {
+	shell, am := basicShell(t)
+	createBasic(t, shell, am.URL)
+	shell.Reader = strings.NewReader(amPassword + "\n")
+	mustRun(t, shell, "login", "--context", "local-am")
+
+	shell.Reader = failIfReadReader{t}
+	mustRun(t, shell, "context", "product", "add", "am", "--url", am.URL, "--gateway",
+		"https://gateway.example", "--replace", "--context", "local-am")
+	found, _ := loadDocument(t, shell).Find("local-am")
+	product := found.Products["am"]
+	if product.Grant != nil || product.Gateway == nil || product.Gateway.Endpoint != "https://gateway.example" {
+		t.Fatalf("the am record is %+v", product)
+	}
+	if _, ok := storedPassword(t, shell); !ok {
+		t.Fatal("recording a gateway at the same url ended the password")
+	}
+
+	mustRun(t, shell, "context", "product", "add", "am", "--url", "https://am.elsewhere.example",
+		"--replace", "--context", "local-am")
+	if _, ok := storedPassword(t, shell); ok {
+		t.Fatal("the password survived the url it was bound to")
+	}
+}
+
+func TestEditingTheUsernameEndsTheStoredPassword(t *testing.T) {
+	shell, am := basicShell(t)
+	createBasic(t, shell, am.URL)
+	shell.Reader = strings.NewReader(amPassword + "\n")
+	mustRun(t, shell, "login", "--context", "local-am")
+	shell.RunEditor = func(path string) error {
+		read, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(path, []byte(strings.Replace(string(read), "username: admin",
+			"username: someone-else", 1)), 0o600)
+	}
+	mustRun(t, shell, "context", "edit")
+	if found, _ := loadDocument(t, shell).Find("local-am"); found.Login.Username != "someone-else" {
+		t.Fatalf("the edit was not written: %+v", found.Login)
+	}
+	if _, ok := storedPassword(t, shell); ok {
+		t.Fatal("the password survived the username it was bound to")
+	}
+}
+
+func TestDoctorReadsAStoredPasswordAsASession(t *testing.T) {
+	shell, am := basicShell(t)
+	createBasic(t, shell, am.URL)
+	_, out, _ := run(t, shell, "doctor", "--output", "json")
+	if finding := decodeDoctorReport(t, []byte(out)).findingFor(t, "session"); finding.Status != "fail" ||
+		!strings.Contains(finding.Recovery, "choreo login") {
+		t.Fatalf("with no password the session check is %+v", finding)
+	}
+	shell.Reader = strings.NewReader(amPassword + "\n")
+	mustRun(t, shell, "login", "--context", "local-am")
+	_, out, errOut := run(t, shell, "doctor", "--output", "json")
+	if finding := decodeDoctorReport(t, []byte(out)).findingFor(t, "session"); finding.Status != "pass" {
+		t.Fatalf("a stored password is reported as %+v\n%s", finding, errOut)
+	}
+}
+
+func TestAmHelpOnABasicContextWithNoPasswordNamesLogin(t *testing.T) {
+	shell, am := basicShell(t)
+	createBasic(t, shell, am.URL)
+	out := mustRun(t, shell, "help", "am")
+	if !strings.Contains(out, "choreo login") {
+		t.Fatalf("the next line does not name choreo login:\n%s", out)
 	}
 }

@@ -76,12 +76,6 @@ func (p formPrompter) Password(title string) (string, error) {
 	field := huh.NewInput().
 		Title(title).
 		EchoMode(huh.EchoModePassword).
-		Validate(func(typed string) error {
-			if typed == "" {
-				return errEmpty
-			}
-			return nil
-		}).
 		Value(&answer)
 	if err := p.run(field); err != nil {
 		return "", err

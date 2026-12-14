@@ -280,7 +280,9 @@ func resolveProduct(namespace string, descriptor *modules.ProductDescriptor, spe
 	if target.WSO2Cloud() {
 		return resolveCloudProduct(namespace, descriptor, spec, target, product)
 	}
-	if descriptor == nil {
+	// A basic context reaches its product directly with the token it mints,
+	// so the descriptor's grant and audience defaults have nothing to fill.
+	if descriptor == nil || target.Login.Kind == contexts.KindBasic {
 		if spec.Gateway != nil {
 			product.Gateway = &contexts.Gateway{Endpoint: spec.Gateway.URL, Audience: spec.Gateway.Audience,
 				Scopes: spec.Gateway.Scopes}

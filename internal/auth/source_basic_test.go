@@ -17,6 +17,7 @@
 package auth_test
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -282,5 +283,49 @@ func assertCode(t *testing.T, err error, code string) {
 	}
 	if reported.Code != code {
 		t.Fatalf("code = %s (%v), want %s", reported.Code, err, code)
+	}
+}
+
+func TestATokenThatExpiresWhileItIsFetchedIsRefused(t *testing.T) {
+	am := fakeagentmanager.New(t, fakeagentmanager.Options{
+		Username: basicUsername, Password: basicPassword, Lifetime: time.Second,
+		Now: func() time.Time { return acquiredAt },
+	})
+	asked := 0
+	clock := func() time.Time {
+		asked++
+		if asked == 1 {
+			return acquiredAt
+		}
+		return acquiredAt.Add(2 * time.Second)
+	}
+	_, err := auth.MintBasic(context.Background(), am.Client(), am.URL, basicUsername, basicPassword, clock)
+	assertCode(t, err, "auth.discovery_failed")
+}
+
+func TestTheTokenRouteKeepsTheURLsPathPrefix(t *testing.T) {
+	am := newAM(t)
+	_, _ = auth.MintBasic(context.Background(), am.Client(), am.URL+"/agent-manager/", basicUsername,
+		basicPassword, func() time.Time { return acquiredAt })
+	if path := am.LastPath(); path != "/agent-manager/api/v1/auth/token" {
+		t.Fatalf("the token was asked for at %q", path)
+	}
+}
+
+func TestARejectedPasswordVariableIsNamedToThePersonAlone(t *testing.T) {
+	am := newAM(t)
+	broker := basicBroker(t, am)
+	broker.Selection.Identity.Auth.CredentialRef = ""
+	broker.Selection.Identity.Auth.PasswordVariable = basicPasswordVar
+	broker.Credentials = func(name string) (string, bool) { return "wrong-" + basicPassword, name == basicPasswordVar }
+	_, err := broker.Acquire(amRequest())
+	assertCode(t, err, "auth.credential_unavailable")
+	var denial auth.Denial
+	errors.As(err, &denial)
+	if strings.Contains(denial.Problem.Message+denial.Problem.Recovery, basicPasswordVar) {
+		t.Errorf("the problem the module receives names the variable: %+v", denial.Problem)
+	}
+	if !strings.Contains(denial.Reported().Recovery, basicPasswordVar) {
+		t.Errorf("the person is not told which variable to set: %+v", denial.Reported())
 	}
 }

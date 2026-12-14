@@ -48,12 +48,13 @@ type basicSource struct {
 	// empty when it was stored by choreo login; it decides the recovery.
 	fromVariable string
 	client       *http.Client
+	clock        func() time.Time
 }
 
-func (s basicSource) mint(_ Request, now time.Time) (Grant, error) {
+func (s basicSource) mint(Request, time.Time) (Grant, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), grantDeadline)
 	defer cancel()
-	grant, err := MintBasic(ctx, s.client, s.url, s.username, s.password, now)
+	grant, err := MintBasic(ctx, s.client, s.url, s.username, s.password, s.clock)
 	if errors.Is(err, ErrBasicRejected) {
 		return Grant{}, basicRejected(s.contextName, s.fromVariable)
 	}
@@ -64,10 +65,13 @@ func (s basicSource) mint(_ Request, now time.Time) (Grant, error) {
 var ErrBasicRejected = errors.New("auth: Agent Manager rejected the username or password")
 
 // MintBasic asks Agent Manager at url for a token as username, and returns it
-// once it is proved a Bearer token that has not expired. A 401 is
-// ErrBasicRejected for the caller to word; every other failure is a refusal
-// of its own. choreo login calls it to prove a password before storing it.
-func MintBasic(ctx context.Context, client *http.Client, url, username, password string, now time.Time) (Grant, error) {
+// once it is proved a Bearer token that has not expired by the time it
+// arrived. A 401 is ErrBasicRejected for the caller to word; every other
+// failure is a refusal of its own. choreo login calls it to prove a password
+// before storing it.
+func MintBasic(ctx context.Context, client *http.Client, url, username, password string,
+	clock func() time.Time) (Grant, error) {
+	now := clock()
 	post, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(url, "/")+BasicTokenPath, nil)
 	if err != nil {
 		return Grant{}, basicUnreachable()
@@ -122,7 +126,7 @@ func MintBasic(ctx context.Context, client *http.Client, url, username, password
 	if expiresAt.IsZero() {
 		return Grant{}, basicUnusable("answered the token request with a token that states no lifetime")
 	}
-	if !expiresAt.After(now) {
+	if !expiresAt.After(clock()) {
 		return Grant{}, basicUnusable("answered the token request with a token that has already expired")
 	}
 	return Grant{Token: issued.AccessToken, ExpiresAt: expiresAt}, nil
@@ -157,7 +161,8 @@ func (b *Broker) basicSource(request Request) (source, error) {
 				"--context %s, then retry the command.", contexts.BasicProduct, name))
 	}
 	auth := b.Selection.Identity.Auth
-	resolved := basicSource{contextName: name, url: product.Endpoint, username: auth.Username, client: b.httpClient()}
+	resolved := basicSource{contextName: name, url: product.Endpoint, username: auth.Username, client: b.httpClient(),
+		clock: b.now}
 	if auth.PasswordVariable != "" {
 		password, err := b.namedSecret(auth.PasswordVariable, "the Agent Manager password")
 		if err != nil {
@@ -190,13 +195,15 @@ func basicLoginRequired(contextName string) Denial {
 }
 
 func basicRejected(contextName, fromVariable string) Denial {
-	recovery := fmt.Sprintf("Run choreo login --context %s with the current password.", contextName)
-	if fromVariable != "" {
-		recovery = fmt.Sprintf("Set %s to the current password, then retry the command.", fromVariable)
+	message := fmt.Sprintf("Agent Manager did not accept the username and password of the %q context", contextName)
+	if fromVariable == "" {
+		return denial("auth.credential_unavailable", message,
+			fmt.Sprintf("Run choreo login --context %s with the current password.", contextName))
 	}
-	return denial("auth.credential_unavailable",
-		fmt.Sprintf("Agent Manager did not accept the username and password of the %q context", contextName),
-		recovery)
+	refusal := denial("auth.credential_unavailable", message,
+		"Set the credential source this context names to the current password, then retry the command.")
+	refusal.Guidance = fmt.Sprintf("Set %s to the current password, then retry the command.", fromVariable)
+	return refusal
 }
 
 func basicUnusable(what string) Denial {

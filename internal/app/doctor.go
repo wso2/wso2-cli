@@ -302,7 +302,24 @@ func (s Shell) doctor(command *cobra.Command, online bool) error {
 					"the selected context reads its password from the environment and stores nothing"))
 				break
 			}
-			fallthrough
+			report := whoamiReport{}
+			if err := basicWhoami(store, *selected, &report); err != nil {
+				typed := doctorProblem(err)
+				failures[checkSession] = typed
+				findings = append(findings, failFinding(checkSession, typed))
+				break
+			}
+			if report.Session != whoamiSessionPresent {
+				typed := problem.New(problem.CategoryAuthPolicy, "auth.login_required",
+					fmt.Sprintf("the %q context is not logged in: no password is stored for its url and username",
+						selected.Context.Name)).
+					WithRecovery("Run choreo login to store it.")
+				failures[checkSession] = typed
+				findings = append(findings, failFinding(checkSession, typed))
+				break
+			}
+			findings = append(findings, passFinding(checkSession,
+				"a password is stored for the selected context's url and username"))
 		default:
 			var missing []string
 			for _, access := range selected.Identity.Accesses() {

@@ -683,6 +683,15 @@ func (i Account) validateBasic() error {
 	case i.LoginProduct != BasicProduct:
 		return refusal(fmt.Sprintf("which logs in through the %s product", BasicProduct))
 	}
+	// The token route is appended to the url, so a query or fragment would
+	// carry it somewhere other than the path.
+	if parsed, err := url.Parse(product.Endpoint); err == nil && (parsed.RawQuery != "" || parsed.Fragment != "" ||
+		strings.HasSuffix(product.Endpoint, "?") || strings.HasSuffix(product.Endpoint, "#")) {
+		return contextProblem("contexts.document_malformed",
+			fmt.Sprintf("the %s uses the %s login kind, and its %s url carries a query or fragment",
+				i.label(), KindBasic, BasicProduct),
+			"Give the url as a scheme, host and optional path, with no ? or # part.")
+	}
 	return nil
 }
 

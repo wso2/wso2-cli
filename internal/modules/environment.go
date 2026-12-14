@@ -46,7 +46,10 @@ import (
 // identity, and a module must never see the credential the shell mints its
 // access from, so those are withheld whatever their name.
 func SanitizedEnvironment(namespace string, withheld ...string) []string {
-	environment := DeclarationEnvironment()
+	environment := slices.DeleteFunc(DeclarationEnvironment(), func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		return slices.Contains(withheld, name)
+	})
 	prefix := NamespaceEnvPrefix(namespace)
 	for _, entry := range os.Environ() {
 		name, value, _ := strings.Cut(entry, "=")

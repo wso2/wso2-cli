@@ -104,3 +104,10 @@ func TestAModuleNeverSeesTheShellsOwnCredentialVariables(t *testing.T) {
 		t.Errorf("the module's own variable was withheld: %q", environment)
 	}
 }
+
+func TestAWithheldVariableIsWithheldEvenUnderAnOperatingSystemName(t *testing.T) {
+	t.Setenv(CAFileEnvVar, "the-shells-secret")
+	if slices.Contains(SanitizedEnvironment("am", CAFileEnvVar), CAFileEnvVar+"=the-shells-secret") {
+		t.Error("a withheld variable reached the module through the operating system minimum")
+	}
+}

@@ -424,6 +424,7 @@ func basicWhoami(store session.Store, selected contexts.Selection, report *whoam
 		report.Session, report.SessionExpiry, report.Recovery = whoamiSessionPresent, sessionExpiryNotStated, ""
 		return nil
 	}
+	report.Session = whoamiSessionNone
 	report.Recovery = fmt.Sprintf("Run choreo login --context %s to store the password.", selected.Context.Name)
 	return nil
 }

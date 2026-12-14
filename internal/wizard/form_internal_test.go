@@ -18,6 +18,7 @@ package wizard
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"testing"
@@ -76,6 +77,14 @@ func TestFormInputTakesTheDefaultAndChecksTyping(t *testing.T) {
 	answer, err := p.Input("Name", "", nil)
 	if err != nil || answer != "ok" {
 		t.Fatalf("Input = %q, %v", answer, err)
+	}
+}
+
+func TestFormPasswordAnsweredEmptyIsNoAnswer(t *testing.T) {
+	var out bytes.Buffer
+	p := formPrompter{in: terminal(t, "\r"), out: &out}
+	if _, err := p.Password("Password"); !errors.Is(err, ErrNoAnswer) {
+		t.Fatalf("Password = %v, want ErrNoAnswer", err)
 	}
 }
 
