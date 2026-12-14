@@ -171,6 +171,13 @@ environment file, `cloud/<env>.yaml`, which replaces a built-in one of the same
 name (ADR 0032).
 _Avoid_: Cloud target, stack, deployment (for the environment itself)
 
+**Region**:
+One of Choreo Cloud prod's two regions, US and EU, each with its own sign-in.
+A region is a context: `cloud-prod-us` or `cloud-prod-eu`, the context of the
+built-in `prod-us` or `prod-eu` cloud environment. Choosing a region selects
+that context; nothing else records it. `dev` and `stage` have one region.
+_Avoid_: Data plane, zone, location (for the region itself)
+
 **Observer**:
 The Choreo Cloud service that serves a product's build and runtime logs, which
 a Cloud login records as the product's gateway. It is served under the

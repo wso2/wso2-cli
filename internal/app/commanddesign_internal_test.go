@@ -47,6 +47,9 @@ var actionVerbs = []string{
 	"deploy", "invoke", "publish", "status",
 	"apply", "call", "chat", "export", "install", "login", "logout", "logs", "promote",
 	"redeploy", "rename", "run", "stop", "use",
+	// current shows the one selection a family keeps: choreo region current,
+	// as choreo org current and choreo project current already do.
+	"current",
 }
 
 var rejectedVerbs = map[string]string{
@@ -104,15 +107,12 @@ var predatesTheGuide = map[string]bool{
 	"rule 3: choreo product remove":         true,
 
 	// Actions that are nouns or verbs outside the table.
-	"rule 3: choreo config unset":    true,
-	"rule 3: choreo context current": true,
-	"rule 3: choreo doctor":          true,
-	"rule 3: choreo help":            true,
-	"rule 3: choreo org current":     true,
-	"rule 3: choreo project current": true,
-	"rule 3: choreo version":         true,
-	"rule 3: choreo whoami":          true,
-	"rule 3: choreo example whoami":  true,
+	"rule 3: choreo config unset":   true,
+	"rule 3: choreo doctor":         true,
+	"rule 3: choreo help":           true,
+	"rule 3: choreo version":        true,
+	"rule 3: choreo whoami":         true,
+	"rule 3: choreo example whoami": true,
 
 	// context create --use selects the new context; context apply --use
 	// names the one to select.

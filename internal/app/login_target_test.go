@@ -60,29 +60,41 @@ func wizardAnswers(issuer, name string) string {
 	return issuer + "\n\n\n3\n" + name + "\n\n\n"
 }
 
-func TestLoginAsksForANewContextWhenNoneExist(t *testing.T) {
+// withAContext gives the shell a context, so a login with nothing named asks
+// which context it is for rather than signing in to Choreo Cloud US.
+func withAContext(t *testing.T, shell app.Shell, issuer string, errOut *bytes.Buffer) {
+	t.Helper()
+	if code := shell.Run([]string{"login", "--url", issuer, "--client-id", "wso2-cli",
+		"--context", "existing"}); code != exit.OK {
+		t.Fatalf("setting up a context failed: exit %d, stderr %s", code, errOut)
+	}
+	errOut.Reset()
+}
+
+func TestLoginAsksForANewContextWhenAsked(t *testing.T) {
 	shell, out, errOut, issuer := newWizardLogin(t)
-	shell.Reader = strings.NewReader(wizardAnswers(issuer.URL, "local"))
+	withAContext(t, shell, issuer.URL, errOut)
+	out.Reset()
+	// 2 takes "A new context".
+	shell.Reader = strings.NewReader("2\n" + wizardAnswers(issuer.URL, "local"))
 
 	if code := shell.Run([]string{"login"}); code != exit.OK {
 		t.Fatalf("login failed: exit %d, stderr %s", code, errOut)
 	}
-	for _, want := range []string{"No contexts yet.", "Thunder URL: ",
+	for _, want := range []string{"Log in to:", "Thunder URL: ",
 		"Client ID of the registered OAuth application [wso2-cli]: ",
 		"Sign in using:", "Context name [context-1]: ", `Create the "local" context? [Y/n]`} {
 		if !strings.Contains(errOut.String(), want) {
 			t.Errorf("stderr lacks %q:\n%s", want, errOut)
 		}
 	}
-	for _, unwanted := range []string{"Log in to:", "Sign in with:"} {
-		if strings.Contains(errOut.String(), unwanted) {
-			t.Errorf("asked %q:\n%s", unwanted, errOut)
-		}
+	if strings.Contains(errOut.String(), "Sign in with:") {
+		t.Errorf("asked %q:\n%s", "Sign in with:", errOut)
 	}
 	document := loadDocument(t, shell)
-	if len(document.Contexts) != 1 || document.Contexts[0].Name != "local" ||
-		document.Contexts[0].Login.Issuer != issuer.URL || document.Contexts[0].Login.ClientID != "wso2-cli" {
-		t.Fatalf("document = %+v, want one local context on the issuer", document)
+	local, found := document.Find("local")
+	if len(document.Contexts) != 2 || !found || local.Login.Issuer != issuer.URL || local.Login.ClientID != "wso2-cli" {
+		t.Fatalf("document = %+v, want a local context on the issuer beside the existing one", document)
 	}
 	if !strings.Contains(out.String(), "local") {
 		t.Errorf("stdout does not report the login:\n%s", out)
@@ -91,7 +103,8 @@ func TestLoginAsksForANewContextWhenNoneExist(t *testing.T) {
 
 func TestLoginAsksAgainForAnIssuerThatIsNotAURL(t *testing.T) {
 	shell, _, errOut, issuer := newWizardLogin(t)
-	shell.Reader = strings.NewReader("idp.example\n" + wizardAnswers(issuer.URL, ""))
+	withAContext(t, shell, issuer.URL, errOut)
+	shell.Reader = strings.NewReader("2\nidp.example\n" + wizardAnswers(issuer.URL, ""))
 
 	if code := shell.Run([]string{"login"}); code != exit.OK {
 		t.Fatalf("login failed: exit %d, stderr %s", code, errOut)
@@ -186,9 +199,11 @@ func TestLoginWithNoInputAsksNothing(t *testing.T) {
 
 func TestLoginSettingUpAMachineContextEndsWithoutALogin(t *testing.T) {
 	shell, out, errOut, issuer := newWizardLogin(t)
-	// Where it is, its client, client credentials and the variable, no
-	// products, the name, then the defaults.
-	shell.Reader = strings.NewReader(issuer.URL + "\nci-client\n3\nCI_SECRET\n3\nci\n\n\n")
+	withAContext(t, shell, issuer.URL, errOut)
+	out.Reset()
+	// A new context: where it is, its client, client credentials and the
+	// variable, no products, the name, then the defaults.
+	shell.Reader = strings.NewReader("2\n" + issuer.URL + "\nci-client\n3\nCI_SECRET\n3\nci\n\n\n")
 
 	if code := shell.Run([]string{"login"}); code != exit.OK {
 		t.Fatalf("login failed: exit %d, stderr %s", code, errOut)
@@ -199,7 +214,7 @@ func TestLoginSettingUpAMachineContextEndsWithoutALogin(t *testing.T) {
 	if strings.Contains(out.String(), "Logged in") {
 		t.Errorf("reported a login that did not happen:\n%s", out)
 	}
-	if name := loadDocument(t, shell).Contexts[0].Name; name != "ci" {
-		t.Errorf("context = %q, want ci", name)
+	if _, found := loadDocument(t, shell).Find("ci"); !found {
+		t.Errorf("no ci context was written")
 	}
 }

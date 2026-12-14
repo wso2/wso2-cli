@@ -436,7 +436,13 @@ func TestTheUnselectedContextRefusalNamesTheCommandsThatFixIt(t *testing.T) {
 		t.Run(testCase.command, func(t *testing.T) {
 			shell, _, errOut := newLoginShell(t)
 
-			if code := shell.Run([]string{testCase.command}); code != exit.AuthPolicy {
+			// A login with no context and nothing named signs in to Choreo
+			// Cloud US; under --no-input it is refused instead.
+			args := []string{testCase.command}
+			if testCase.command == "login" {
+				args = append(args, "--no-input")
+			}
+			if code := shell.Run(args); code != exit.AuthPolicy {
 				t.Fatalf("exit code = %d, want %d (auth policy); stderr: %s",
 					code, exit.AuthPolicy, errOut)
 			}

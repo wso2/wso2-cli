@@ -93,6 +93,9 @@ type loginFlags struct {
 	// cloudCreated says this login wrote the Choreo Cloud context it signs in
 	// to, whose kind --device sets once the sign-in has succeeded.
 	cloudCreated bool
+	// region is --region: us or eu, the Choreo Cloud prod region whose
+	// context this login selects, writing it first when it is missing.
+	region string
 	// chooseOrganization asks the provider to sign the person in again, where
 	// Choreo Cloud offers its organization picker, and runs every authorization
 	// after the first in the organization that sign-in was issued in.
@@ -117,6 +120,16 @@ func (s Shell) login(flags loginFlags) error {
 			"--only and --no-products both narrow which sessions this login establishes").
 			WithRecovery("Pass --only <namespace> to authorize one product, " +
 				"or --no-products to authorize the login session alone, not both.")
+	}
+	if err := regionFlagConflict(flags); err != nil {
+		return err
+	}
+	if flags.region != "" {
+		region, err := parseRegion(flags.region)
+		if err != nil {
+			return err
+		}
+		flags.region = region
 	}
 	if flags.issuer == "" && flags.clientID == "" {
 		// Which context this login is about, asked when the flags leave it
@@ -278,6 +291,9 @@ func (s Shell) establishAndStore(selected contexts.Selection, flags loginFlags) 
 		return loginOutcome{}, err
 	}
 	if err := s.endPlatformSession(selected, flags); err != nil {
+		return loginOutcome{}, err
+	}
+	if err := s.announceRegion(selected.Context); err != nil {
 		return loginOutcome{}, err
 	}
 	// One tab serves every authorization this login opens in the browser.
@@ -791,7 +807,7 @@ func (s Shell) establishSession(selected contexts.Selection, access contexts.Pro
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), loginDeadline)
 	defer cancel()
-	return oauthflow.Login{
+	result, err := oauthflow.Login{
 		Issuer:       access.Issuer,
 		IssuerID:     access.IssuerID,
 		ClientID:     access.ClientID,
@@ -804,6 +820,12 @@ func (s Shell) establishSession(selected contexts.Selection, access contexts.Pro
 		OpenBrowser:  s.OpenBrowser,
 		Out:          s.Streams.Err,
 	}.Run(ctx)
+	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		// A sign-in that never came back may be one at the wrong region's
+		// page, which lists no organization the person is in.
+		return result, withOtherRegionRecovery(err, selected.Context)
+	}
+	return result, err
 }
 
 // reportLogin states which context the login was for, who it proved you are,
@@ -817,10 +839,12 @@ func (s Shell) reportLogin(selected contexts.Selection, outcome loginOutcome) er
 	if _, err := fmt.Fprintln(s.Streams.Out); err != nil {
 		return err
 	}
-	fields := [][2]string{
-		{"Context", selected.Context.Name},
-		{"Email", signedInAs(outcome.first.Email, outcome.first.Name, outcome.first.Subject)},
+	fields := [][2]string{{"Context", selected.Context.Name}}
+	if region := contextRegion(selected.Context); region != "" {
+		fields = append(fields, [2]string{"Region", regionLabel(region)})
 	}
+	fields = append(fields,
+		[2]string{"Email", signedInAs(outcome.first.Email, outcome.first.Name, outcome.first.Subject)})
 	if organization := issuedIn(outcome.first); !organization.IsZero() {
 		fields = append(fields, [2]string{"Organization", organization.Label()})
 	}
@@ -931,5 +955,5 @@ func signedInAs(email, name, subject string) string {
 }
 
 // loginUsageRecovery is the way back from every choreo login usage refusal.
-const loginUsageRecovery = "Run choreo login [--url <issuer> --client-id <id>] " +
+const loginUsageRecovery = "Run choreo login [--region us|eu] [--url <issuer> --client-id <id>] " +
 	"[--context <name>] [--no-input]."
