@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -205,6 +206,39 @@ func TestContextCreateThroughAnIssuerNeedsNoProduct(t *testing.T) {
 	if corp.Login.Product != "" || len(corp.Products) != 0 || corp.Login.Issuer != "https://idp.corp.example/oauth2/token" ||
 		corp.Login.Provider != contexts.ProviderIdentityServer || corp.Organization != "retail" {
 		t.Errorf("context = %+v", corp)
+	}
+}
+
+// TestContextCreateAndApplyRecordAChoreoCloudProdIssuerAsCloud pins the
+// deployment kind context create --issuer and context apply write for the
+// Choreo Cloud prod issuers: cloud, as for any WSO2-operated issuer, where an
+// issuer outside the cloud.choreolabs.com zone stays onprem.
+func TestContextCreateAndApplyRecordAChoreoCloudProdIssuerAsCloud(t *testing.T) {
+	for _, testCase := range []struct {
+		name   string
+		issuer string
+		want   string
+	}{
+		{"prod US", "https://accounts.cloud.choreolabs.com", contexts.TypeCloud},
+		{"prod EU", "https://accounts.eu.cloud.choreolabs.com", contexts.TypeCloud},
+		{"a choreolabs.com host off the cloud zone", "https://accounts.choreolabs.com", contexts.TypeOnprem},
+	} {
+		t.Run(testCase.name+" through context create", func(t *testing.T) {
+			shell, _, _ := newContextShell(t)
+			mustRun(t, shell, "context", "create", "prod", "--issuer", testCase.issuer, "--client-id", "WSO2_CLI")
+			if got := contextNamed(t, loadDocument(t, shell), "prod").Type; got != testCase.want {
+				t.Errorf("type = %q, want %q", got, testCase.want)
+			}
+		})
+		t.Run(testCase.name+" through context apply", func(t *testing.T) {
+			shell, _, _ := newContextShell(t)
+			file := fmt.Sprintf(`{"contexts": [{"name": "prod", "login": {"issuer": %q, "clientId": "WSO2_CLI"}}]}`,
+				testCase.issuer)
+			mustRun(t, shell, "context", "apply", "-f", writeFile(t, file))
+			if got := contextNamed(t, loadDocument(t, shell), "prod").Type; got != testCase.want {
+				t.Errorf("type = %q, want %q", got, testCase.want)
+			}
+		})
 	}
 }
 
