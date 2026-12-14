@@ -254,6 +254,21 @@ func TestABasicContextRefusesAPlaintextRedirect(t *testing.T) {
 	assertNoPassword(t, err)
 }
 
+func TestABasicContextFollowsNoRedirectWithThePassword(t *testing.T) {
+	other := newAM(t)
+	am := fakeagentmanager.New(t, fakeagentmanager.Options{
+		Username: basicUsername, Password: basicPassword, RedirectTo: other.URL + fakeagentmanager.TokenPath,
+	})
+	_, err := basicBroker(t, am).Acquire(amRequest())
+	if err == nil {
+		t.Fatal("a redirect to another loopback port was followed")
+	}
+	assertNoPassword(t, err)
+	if other.TokenRequests() != 0 {
+		t.Fatal("the password followed the redirect")
+	}
+}
+
 func assertCode(t *testing.T, err error, code string) {
 	t.Helper()
 	var reported problem.Problem

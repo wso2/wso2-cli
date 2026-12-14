@@ -420,8 +420,7 @@ func basicWhoami(store session.Store, selected contexts.Selection, report *whoam
 	if err != nil && !isNoSession(err) {
 		return err
 	}
-	if err == nil && stored.URL == selected.Identity.Products[contexts.BasicProduct].Endpoint &&
-		stored.Username == auth.Username {
+	if err == nil && stored.BoundTo(selected.Identity.Products[contexts.BasicProduct].Endpoint, auth.Username) {
 		report.Session, report.SessionExpiry, report.Recovery = whoamiSessionPresent, sessionExpiryNotStated, ""
 		return nil
 	}

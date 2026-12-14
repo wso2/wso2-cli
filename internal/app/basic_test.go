@@ -101,6 +101,7 @@ func TestContextCreateRefusesABasicLineItCannotWrite(t *testing.T) {
 		"another login product":   {"--login-product", "iam", "--url", "http://localhost:9000", "--basic", "--username", amUser},
 		"a client secret":         {"--url", "http://localhost:9000", "--basic", "--username", amUser, "--client-secret-variable", "S"},
 		"a value for a variable":  {"--url", "http://localhost:9000", "--username", amUser, "--password-variable", "hunter2"},
+		"credentials in the url":  {"--url", "http://admin:hunter2@localhost:9000", "--basic", "--username", amUser},
 		"a username alone":        {"--login-product", "iam", "--url", "http://localhost:9000", "--username", amUser},
 	}
 	for name, args := range cases {
@@ -139,6 +140,38 @@ func TestLoginProvesThePasswordThenStoresIt(t *testing.T) {
 	stored, ok := storedPassword(t, shell)
 	if !ok || stored.Password != amPassword || stored.URL != am.URL || stored.Username != amUser {
 		t.Fatalf("stored %+v, %v", stored, ok)
+	}
+}
+
+func TestLoginUnderVerboseNeverWritesThePassword(t *testing.T) {
+	shell, am := basicShell(t)
+	createBasic(t, shell, am.URL)
+	t.Setenv("CHOREO_DEBUG", "1")
+	shell.Reader = strings.NewReader(amPassword + "\n")
+	code, out, errOut := run(t, shell, "login", "--context", "local-am", "--verbose")
+	if code != exit.OK {
+		t.Fatalf("exit %d: %s%s", code, out, errOut)
+	}
+	if !strings.Contains(errOut, "proving a password") {
+		t.Errorf("the diagnostic line did not reach --verbose:\n%s", errOut)
+	}
+	requireNoPassword(t, out, errOut)
+}
+
+func TestLoginFollowsNoRedirectWithThePassword(t *testing.T) {
+	shell, other := basicShell(t)
+	am := fakeagentmanager.New(t, fakeagentmanager.Options{Username: amUser, Password: amPassword,
+		RedirectTo: other.URL + fakeagentmanager.TokenPath})
+	createBasic(t, shell, am.URL)
+	shell.Reader = strings.NewReader(amPassword + "\n")
+	if code, out, errOut := run(t, shell, "login", "--context", "local-am"); code == exit.OK {
+		t.Fatalf("a redirected login succeeded: %s%s", out, errOut)
+	}
+	if other.TokenRequests() != 0 {
+		t.Fatal("the password followed the redirect")
+	}
+	if _, ok := storedPassword(t, shell); ok {
+		t.Fatal("a password was stored")
 	}
 }
 

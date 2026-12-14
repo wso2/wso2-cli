@@ -33,6 +33,11 @@ type Password struct {
 	Password string `json:"password"`
 }
 
+// BoundTo reports whether the password was proved at url as username.
+func (p Password) BoundTo(url, username string) bool {
+	return p.URL == url && p.Username == username
+}
+
 // passwordEntry marks the entry, so it is never taken for a session (which
 // Load already refuses, for carrying no refresh token) and a session is
 // never taken for it.
@@ -44,19 +49,28 @@ type passwordEntry struct {
 const passwordKind = "basic-password"
 
 // SavePassword writes a basic login's password under ref, replacing whatever
-// the reference held. Delete removes it like a session.
+// the reference held, a session's side entries included. Delete removes it
+// like a session.
 func (s Store) SavePassword(ref string, value Password) error {
 	name := s.EntryName(ref)
-	if _, err := s.Delete(ref); err != nil {
+	current, err := s.generationOf(name)
+	if err != nil {
+		return err
+	}
+	if err := s.retireAbandoned(name, current); err != nil {
 		return err
 	}
 	data, err := json.Marshal(passwordEntry{Kind: passwordKind, Password: value})
 	if err != nil {
 		return keyringUnavailable(err)
 	}
+	// The entry is replaced in one write, so a failed save keeps what was
+	// there; a session it replaces leaves side entries, retired after.
 	if err := secureStore.Set(Service, name, string(data)); err != nil {
 		return keyringUnavailable(err)
 	}
+	discard(append(s.sideKeysOf(name, current), name+pendingSuffix))
+	retireLegacyEntry(ref)
 	return nil
 }
 

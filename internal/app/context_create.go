@@ -395,19 +395,18 @@ func (s Shell) ensureInstalled(namespace string, noInstall bool) (string, error)
 
 // contextCreated is what choreo context create reports.
 type contextCreated struct {
-	Context      string   `json:"context"`
-	Type         string   `json:"type"`
-	Kind         string   `json:"kind"`
-	Issuer       string   `json:"issuer"`
-	ClientID     string   `json:"clientId"`
-	LoginProduct string   `json:"loginProduct"`
-	Products     []string `json:"products"`
-	Organization string   `json:"organization"`
-	Project      string   `json:"project"`
-	Selected     bool     `json:"selected"`
-	// Username and PasswordVariable are a basic context's, empty otherwise.
-	Username         string `json:"username,omitempty"`
-	PasswordVariable string `json:"passwordVariable,omitempty"`
+	Context          string   `json:"context"`
+	Type             string   `json:"type"`
+	Kind             string   `json:"kind"`
+	Issuer           string   `json:"issuer"`
+	ClientID         string   `json:"clientId"`
+	LoginProduct     string   `json:"loginProduct"`
+	Products         []string `json:"products"`
+	Organization     string   `json:"organization"`
+	Project          string   `json:"project"`
+	Selected         bool     `json:"selected"`
+	Username         string   `json:"username,omitempty"`
+	PasswordVariable string   `json:"passwordVariable,omitempty"`
 	// Installed is the version of the login product this command installed,
 	// empty when it was installed already or there is none.
 	Installed string `json:"installed"`

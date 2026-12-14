@@ -74,7 +74,11 @@ func MintBasic(ctx context.Context, client *http.Client, url, username, password
 	}
 	post.SetBasicAuth(username, password)
 	post.Header.Set("Accept", "application/json")
-	answer, err := client.Do(post)
+	// Go keeps the Authorization header on a redirect to the same host on
+	// another port, or to a subdomain, so the password would follow one.
+	unredirected := *client
+	unredirected.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	answer, err := unredirected.Do(post)
 	if err != nil {
 		return Grant{}, basicUnreachable()
 	}
@@ -88,6 +92,10 @@ func MintBasic(ctx context.Context, client *http.Client, url, username, password
 	case http.StatusUnauthorized:
 		return Grant{}, ErrBasicRejected
 	default:
+		if answer.StatusCode >= 300 && answer.StatusCode < 400 {
+			return Grant{}, basicUnusable("redirected the token request, which the shell does not follow " +
+				"with a password")
+		}
 		return Grant{}, basicUnusable(fmt.Sprintf("answered the token request with HTTP %d", answer.StatusCode))
 	}
 	var issued struct {
@@ -166,7 +174,7 @@ func (b *Broker) basicSource(request Request) (source, error) {
 		}
 		return nil, err
 	}
-	if stored.URL != product.Endpoint || stored.Username != auth.Username {
+	if !stored.BoundTo(product.Endpoint, auth.Username) {
 		return nil, basicLoginRequired(name)
 	}
 	resolved.password = stored.Password

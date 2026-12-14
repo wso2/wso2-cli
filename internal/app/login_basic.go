@@ -93,7 +93,6 @@ func (s Shell) loginBasic(selected contexts.Selection, flags loginFlags) error {
 		"Run choreo "+contexts.BasicProduct+" status"+s.contextFlag(name)+" to see what to run first.")
 }
 
-// basicLoginDeadline bounds the one token request a login makes.
 var basicLoginDeadline = 30 * time.Second
 
 // basicPassword is the password to prove: asked for with a masked prompt
@@ -103,7 +102,7 @@ func (s Shell) basicPassword(store session.Store, ref string, binding session.Pa
 	noInput bool) (string, error) {
 	if may, reason := s.mayPrompt(noInput); !may {
 		stored, err := store.LoadPassword(ref)
-		if err == nil && stored.URL == binding.URL && stored.Username == binding.Username {
+		if err == nil && stored.BoundTo(binding.URL, binding.Username) {
 			return stored.Password, nil
 		}
 		if err != nil && !isNoSession(err) {

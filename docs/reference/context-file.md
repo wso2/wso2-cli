@@ -328,7 +328,8 @@ answers `unauthorized_client` is reported as such. Choreo Cloud's `choreo login
 ## Agent Manager with a password
 
 > **Experimental.** The `basic` kind relies on a token route no released
-> Agent Manager serves yet (ADR 0032).
+> Agent Manager serves yet, and ADR 0032, which decides it, is still
+> proposed.
 
 A local Agent Manager run by one developer can be signed in to with its
 admin username and password instead of an OAuth client:

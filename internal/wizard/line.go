@@ -179,24 +179,8 @@ func (p linePrompter) readRawLine() (string, bool, error) {
 // answers to the later ones would be swallowed by the first question's
 // buffer and lost when it is dropped.
 func (p linePrompter) readLine() (string, bool, error) {
-	var line []byte
-	var single [1]byte
-	for {
-		n, err := p.in.Read(single[:])
-		if n == 1 {
-			if single[0] == '\n' {
-				return strings.TrimSpace(string(line)), true, nil
-			}
-			line = append(line, single[0])
-			continue
-		}
-		if err == io.EOF {
-			return strings.TrimSpace(string(line)), len(line) > 0, nil
-		}
-		if err != nil {
-			return "", false, err
-		}
-	}
+	line, ok, err := p.readRawLine()
+	return strings.TrimSpace(line), ok, err
 }
 
 // check runs validate on answer, treating a nil validate as accepting
