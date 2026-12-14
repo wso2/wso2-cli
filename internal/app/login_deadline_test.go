@@ -38,6 +38,7 @@ import (
 func TestLoginGivesUpWhenTheBrowserNeverComesBack(t *testing.T) {
 	keyring.MockInit()
 	t.Setenv("CHOREO_CONTEXT", "")
+	t.Setenv(CloudEnvVar, "")
 	t.Setenv("CHOREO_NO_INPUT", "")
 	previous := loginDeadline
 	loginDeadline = 50 * time.Millisecond

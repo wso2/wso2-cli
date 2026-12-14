@@ -96,7 +96,7 @@ authorize.
 | Field | Meaning |
 | --- | --- |
 | `schemaVersion` | Must be `4`. Versions 2 and 3 are read and upgraded in place the first time this shell runs; version 1 is read and never rewritten. |
-| `defaultContext` | The context used when no `--context` flag and no `CHOREO_CONTEXT` is given. May be absent, which selects nothing. |
+| `defaultContext` | The context used when no `--context` flag, no `CHOREO_CONTEXT` and no `CHOREO_CLOUD_ENV` is given. May be absent, which selects nothing. |
 | `contexts[].name` | Lower-case letters, digits and dashes, starting with a letter, up to 64 characters. |
 | `contexts[].type` | `cloud` or `onprem`. Selects defaults and wording, never structure, except that a `cloud` context signing in with `thunder` sets aside a product descriptor's grant ([Choreo Cloud environments](commands.md#choreo-cloud-environments)). Required here; `context apply` derives it from the issuer when an input file omits it. |
 | `contexts[].cloudEnvironment` | The Choreo Cloud environment a Cloud context was written for, such as `dev`, read by every login of the context to record the Cloud products installed. `choreo login` writes it; a context applied from a file has none. Optional. |

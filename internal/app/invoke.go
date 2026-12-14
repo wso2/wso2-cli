@@ -19,7 +19,6 @@ package app
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -288,7 +287,8 @@ func (s Shell) sessionEstablisher(selection contexts.Selection, namespace string
 
 // selection resolves the context this invocation runs against: the --context
 // flag wins over the CHOREO_CONTEXT environment variable, which wins over the
-// document's default context.
+// context of the Choreo Cloud environment CHOREO_CLOUD_ENV names, which wins
+// over the document's default context (namedContext).
 //
 // A shell with no context document still runs commands: the selection is then
 // an empty one, and a module that needs access is refused by the broker with
@@ -308,9 +308,9 @@ func (s Shell) selection(flagName string) (contexts.Selection, error) {
 // about the selection and another about its neighbours would be reporting a
 // document that never existed.
 func (s Shell) selectionAndDocument(flagName string) (contexts.Selection, contexts.Document, error) {
-	name := flagName
-	if name == "" {
-		name = os.Getenv("CHOREO_CONTEXT")
+	name, cloudEnv, err := namedContext(flagName)
+	if err != nil {
+		return contexts.Selection{}, contexts.Document{}, err
 	}
 	root, err := s.stateRoot()
 	if err != nil {
@@ -320,7 +320,7 @@ func (s Shell) selectionAndDocument(flagName string) (contexts.Selection, contex
 	if err != nil {
 		return contexts.Selection{}, contexts.Document{}, err
 	}
-	selected, err := document.Select(name)
+	selected, err := selectNamed(document, name, cloudEnv)
 	return selected, document, err
 }
 
