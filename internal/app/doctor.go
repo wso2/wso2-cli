@@ -313,7 +313,7 @@ func (s Shell) doctor(command *cobra.Command, online bool) error {
 				typed := problem.New(problem.CategoryAuthPolicy, "auth.login_required",
 					fmt.Sprintf("the %q context is not logged in: no password is stored for its url and username",
 						selected.Context.Name)).
-					WithRecovery("Run choreo login to store it.")
+					WithRecovery(report.Recovery)
 				failures[checkSession] = typed
 				findings = append(findings, failFinding(checkSession, typed))
 				break

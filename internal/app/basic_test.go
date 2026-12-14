@@ -360,7 +360,7 @@ func TestDoctorReadsAStoredPasswordAsASession(t *testing.T) {
 	createBasic(t, shell, am.URL)
 	_, out, _ := run(t, shell, "doctor", "--output", "json")
 	if finding := decodeDoctorReport(t, []byte(out)).findingFor(t, "session"); finding.Status != "fail" ||
-		!strings.Contains(finding.Recovery, "choreo login") {
+		!strings.Contains(finding.Recovery, "choreo login --context local-am") {
 		t.Fatalf("with no password the session check is %+v", finding)
 	}
 	shell.Reader = strings.NewReader(amPassword + "\n")
