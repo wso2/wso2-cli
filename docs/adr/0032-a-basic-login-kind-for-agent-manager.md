@@ -48,10 +48,10 @@ CI, password read from a named environment variable, no login step:
 
 `--password-variable` implies `--basic`. What the context records:
 
-    login:
+    credentialRef: local-am          # or, under login,
+    login:                           #   passwordVariable: AM_PASSWORD
       kind: basic
       username: admin
-      credentialRef: local-am        # or passwordVariable: AM_PASSWORD
 
 ### Rules
 
@@ -67,9 +67,10 @@ CI, password read from a named environment variable, no login step:
   named, by secure-store reference or by environment variable, never held.
 - **The password is bound to where it is spent.** The stored password's
   binding is the `am` URL and the username, as an OAuth session's is its
-  issuer and client. Any write that changes either one, `choreo context
-  apply` replacing the context above all, ends the stored password and asks
-  first exactly as it does for a session whose binding changed. Without
+  issuer and client. Any write that changes either one ends the stored
+  password, as it ends a session whose binding changed: `choreo context
+  apply` asks first, as it does for a session; `choreo context edit` and
+  `choreo context product add --replace` end it without asking. Without
   this, a shared context file that redefines `local-am` with another URL
   would send the stored password there on the next command.
 - **The password never reaches the module.** A `passwordVariable` is

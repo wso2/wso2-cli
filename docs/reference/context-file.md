@@ -357,10 +357,11 @@ variable instead of `credentialRef`, and there is no login step.
 
 A `basic` context reaches the `am` product at its `url` and nothing else;
 the `am` record may name a `gateway`, which receives the minted token. The
-`url` is `https`, or plain `http` on a loopback host only. The stored
-password is bound to the `url` and `username`: a write that changes either,
-`choreo context apply` above all, removes it, asking first as it does for a
-session.
+`url` is `https`, or plain `http` on a loopback host only, with no query or
+fragment. The stored password is bound to the `url` and `username`: any
+write that changes either removes it, as it ends a session. `choreo context
+apply` asks first; `choreo context edit` and `choreo context product add
+--replace` do not.
 
 ## CI: authenticate without a login
 
