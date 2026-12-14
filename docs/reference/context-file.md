@@ -100,8 +100,8 @@ authorize.
 | `contexts[].name` | Lower-case letters, digits and dashes, starting with a letter, up to 64 characters. |
 | `contexts[].type` | `cloud` or `onprem`. Selects defaults and wording, never structure, except that a `cloud` context signing in with `thunder` sets aside a product descriptor's grant ([Choreo Cloud environments](commands.md#choreo-cloud-environments)). Required here; `context apply` derives it from the issuer when an input file omits it. |
 | `contexts[].cloudEnvironment` | The Choreo Cloud environment a Cloud context was written for, such as `dev`, read by every login of the context to record the Cloud products installed. `choreo login` writes it; a context applied from a file has none. Optional. |
-| `contexts[].credentialRef` | The name this context's sessions are stored under in the OS secure store: the login session under the reference, and each product's own under `<ref>.<product>`. **Required** for `oauth-browser`, `oauth-device` and `pat`; **not allowed** for `client-credentials`. Unique across the document; it stays when the context is renamed, so no session moves. |
-| `login.kind` | How the context signs in: `oauth-browser` in a browser on this machine, `oauth-device` with a device code typed on any device with a browser, `client-credentials` for CI. `pat` is named by the schema but not implemented in this release. `choreo login --device` writes `oauth-device` on a context that login creates. |
+| `contexts[].credentialRef` | The name this context's sessions are stored under in the OS secure store: the login session under the reference, and each product's own under `<ref>.<product>`. **Required** for `oauth-browser`, `oauth-device` and `pat`, and for `basic` unless it names `login.passwordVariable`, where it holds the password `choreo login` stored; **not allowed** for `client-credentials`. Unique across the document; it stays when the context is renamed, so no session moves. |
+| `login.kind` | How the context signs in: `oauth-browser` in a browser on this machine, `oauth-device` with a device code typed on any device with a browser, `client-credentials` for CI, `basic` with a username and password at Agent Manager (experimental; see [Agent Manager with a password](#agent-manager-with-a-password)). `pat` is named by the schema but not implemented in this release. `choreo login --device` writes `oauth-device` on a context that login creates. |
 | `login.issuer` | The issuer, verbatim from its discovery document. Must be `https`; plain `http` is accepted only on a loopback host (`localhost`, `127.0.0.0/8`, `::1`), because the shell sends credentials to it. The same rule applies to a grant's own issuer and to every endpoint the issuer's discovery document names — a plaintext one is refused as `auth.discovery_failed`. |
 | `login.issuerId` | The issuer identifier the provider names in its discovery document and its tokens, when that is not `login.issuer`, such as `example-idp`. Optional; absent means the provider names `login.issuer`, which is the rule. `login.issuer` stays the URL the configuration is read from and what sessions are bound to. Allowed on `oauth-browser`, `oauth-device` and `client-credentials` logins only, and never on a product grant. Refused when empty, when it contains whitespace, or when it equals `login.issuer` (a trailing `/` aside); one that is an `http` or `https` URL follows `login.issuer`'s `https`-or-loopback rule, while a URN or any other scheme is taken as an identifier. See [A provider that names another issuer](#a-provider-that-names-another-issuer). |
 | `login.clientId` | The registered public client. |
@@ -110,6 +110,8 @@ authorize.
 | `login.narrowing` | `scoped-refresh` or `token-resource`; wins over `provider` when given. Optional. |
 | `login.product` | The product the login authorization runs for. **Required** once the context reaches a direct product, so recording another product can never move the login from under the sessions already stored. |
 | `login.clientSecretVariable` | `client-credentials` only. The **name** of an environment variable holding the secret, never the secret. |
+| `login.username` | `basic` only, and required there. The Agent Manager user the context signs in as; no colon, whitespace or control character. |
+| `login.passwordVariable` | `basic` only. The **name** of an environment variable holding the password, never the password; replaces `credentialRef`, and the context then has no login step. The variable is withheld from the module's environment, even under its `CHOREO_AM_` prefix. |
 | `login.productSessions` | On a `thunder` context, how each product after the sign-in gets its own session: `exchange` trades the sign-in's device secret for it, with no browser; `browser` authorizes each in the browser on this machine, in one tab. When absent, the first login (or the first command that needs a product) records one from the provider's discovery document: `exchange` when it lists `device_sso`, and on Choreo Cloud; `browser` otherwise, saying so in one line. A stated value is never changed. Nothing falls back from one to the other: when `exchange` has no usable secret the product is refused with `auth.device_secret_unavailable`. Allowed on `oauth-browser` and `oauth-device` logins only, and has no effect off `thunder`. |
 | `products.<namespace>` | What this context may reach for one module. The namespace follows the same character rules as a context name. |
 | `products.<namespace>.url` | The product's base URL. **Required**, and must be an absolute `https` URL with a host; plain `http` is accepted only on a loopback host (`localhost`, `127.0.0.0/8`, `::1`), because the access token for the product is sent to it. A plaintext one is refused as `contexts.document_malformed`. |
@@ -322,6 +324,42 @@ provider offers one, so the other products follow
 application must be registered for the device code grant; a provider that
 answers `unauthorized_client` is reported as such. Choreo Cloud's `choreo login
 --device` on a first run writes this kind for you.
+
+## Agent Manager with a password
+
+> **Experimental.** The `basic` kind relies on a token route no released
+> Agent Manager serves yet (ADR 0032).
+
+A local Agent Manager run by one developer can be signed in to with its
+admin username and password instead of an OAuth client:
+
+```yaml
+contexts:
+  - name: local-am
+    type: onprem
+    credentialRef: local-am
+    login:
+      kind: basic
+      username: admin
+      product: am
+    products:
+      am:
+        url: http://localhost:9000
+```
+
+`choreo login --context local-am` asks for the password, proves it by
+minting one token at `<url>/api/v1/auth/token` with HTTP Basic, and only
+then stores it in the OS secure store. Each command then mints a fresh
+token there and hands the module only that token. `choreo logout` removes
+the stored password. For CI, `passwordVariable` names an environment
+variable instead of `credentialRef`, and there is no login step.
+
+A `basic` context reaches the `am` product at its `url` and nothing else;
+the `am` record may name a `gateway`, which receives the minted token. The
+`url` is `https`, or plain `http` on a loopback host only. The stored
+password is bound to the `url` and `username`: a write that changes either,
+`choreo context apply` above all, removes it, asking first as it does for a
+session.
 
 ## CI: authenticate without a login
 
