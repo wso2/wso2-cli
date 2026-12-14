@@ -162,6 +162,22 @@ is derived from the context rather than recorded in it, and ends with the
 context's other sessions.
 _Avoid_: Cloud product, console session
 
+**Cloud environment**:
+One Choreo Cloud deployment a login can sign in to, named by `CHOREO_CLOUD_ENV`
+(`dev`, `stage`, `prod-us`, `prod-eu`), and the values that locate it: issuer,
+`baseDomain`, `environment`, client, console and observer domain. `prod-us` and
+`prod-eu` are built into the binary; any environment can be stated in an
+environment file, `cloud/<env>.yaml`, which replaces a built-in one of the same
+name (ADR 0032).
+_Avoid_: Cloud target, stack, deployment (for the environment itself)
+
+**Observer**:
+The Choreo Cloud service that serves a product's build and runtime logs, which
+a Cloud login records as the product's gateway. It is served under the
+environment's observer domain, which on prod is the data plane's
+(`obs.dp.us.cloud.choreolabs.io`), not one derived from `baseDomain`.
+_Avoid_: Logs API, observability endpoint
+
 **Console**:
 A Choreo Cloud web console a person opens in a browser. The cloud console is
 the one the environment file names (`console`), which publishes where every

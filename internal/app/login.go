@@ -198,6 +198,9 @@ func (s Shell) recordKind(name, kind string) error {
 // The context's kind is the setting; a flag that overrode it for one login
 // would leave the next one signing in differently with nothing to say why.
 func (s Shell) checkDeviceFlag(flags loginFlags, context contexts.Context) error {
+	if err := checkCloudDeviceFlag(flags, context.CloudEnvironment); err != nil {
+		return err
+	}
 	if !flags.device || context.Login.Kind == contexts.KindOAuthDevice {
 		return nil
 	}

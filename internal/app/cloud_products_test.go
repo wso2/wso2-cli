@@ -829,6 +829,32 @@ func TestCloudLoginRefreshesTheScopesOfAGatewayItWroteItself(t *testing.T) {
 	}
 }
 
+// An environment file's observerDomain is where both observers are served,
+// in place of obs.dp.<baseDomain>.
+func TestCloudLoginRecordsObserversUnderTheEnvironmentsObserverDomain(t *testing.T) {
+	login := newCloudLogin(t)
+	writeCloudEnvironment(t, login.shell.StateRoot, "dev",
+		cloudEnvironmentBody(login.issuer.URL)+"observerDomain: obs.dp.us.dev.cloud.example\n")
+	installCloudAM(t, login.shell)
+	installFixture(t, login.shell, fixture.Module{Namespace: "intg", Version: "0.1.0",
+		Product: &modules.ProductDescriptor{
+			Audience: modules.AudienceResource, Grant: contexts.GrantExchange, Scopes: []string{"ipaas:integration:read"},
+			Gateway: &modules.GatewayDescriptor{Audience: modules.AudienceResource},
+		}})
+
+	login.run(t, "login")
+
+	products := cloudContext(t, login.shell).Products
+	for namespace, want := range map[string]string{
+		"am":   "https://agent-manager-observer.obs.dp.us.dev.cloud.example",
+		"intg": "https://cloud-obs-proxy.obs.dp.us.dev.cloud.example/wso2cloud-obs",
+	} {
+		if gateway := products[namespace].Gateway; gateway == nil || gateway.Endpoint != want {
+			t.Errorf("%s gateway = %+v, want %s", namespace, gateway, want)
+		}
+	}
+}
+
 const cloudIntgObserver = "https://cloud-obs-proxy.obs.dp.dev.cloud.example/wso2cloud-obs"
 
 func TestCloudLoginRecordsTheObservabilityProxyAsIntegrationsGateway(t *testing.T) {

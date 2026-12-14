@@ -33,8 +33,10 @@ import (
 )
 
 // CloudEnvVar names the Choreo Cloud environment a login without a target signs
-// in to, such as dev, stage, prod-us or prod-eu. An environment's values are
-// read from a file under the state root, so no hostname lives in this source.
+// in to, such as dev, stage, prod-us or prod-eu. The prod environments' values
+// are built in (builtInCloudEnvironments); any environment's values can be
+// read from a file under the state root, which a built-in one yields to
+// (ADR 0032).
 const CloudEnvVar = "CHOREO_CLOUD_ENV"
 
 // cloudClientID is the public client Choreo Cloud registers for this shell.
@@ -59,6 +61,41 @@ type cloudEnvironment struct {
 	// product consoles is published. Optional: without it no console address
 	// is recorded and no result links to a console.
 	Console string `json:"console,omitempty"`
+	// ObserverDomain is the domain the environment's observers, which serve
+	// build and runtime logs, are served under. Optional: without it they are
+	// under obs.dp.<baseDomain>, as on dev; prod serves them under its data
+	// plane's own domain.
+	ObserverDomain string `json:"observerDomain,omitempty"`
+}
+
+// builtInCloudEnvironments are the Choreo Cloud production environments every
+// build knows, so a login to them needs no environment file. A file under the
+// state root with the same name replaces one whole (ADR 0032).
+var builtInCloudEnvironments = map[string]cloudEnvironment{
+	"prod-us": {
+		Issuer: "https://accounts.cloud.choreolabs.com", BaseDomain: "cloud.choreolabs.com",
+		Environment: "prod-v2", ClientID: cloudClientID, Console: "https://console.cloud.choreolabs.com",
+		ObserverDomain: "obs.dp.us.cloud.choreolabs.io",
+	},
+	"prod-eu": {
+		Issuer: "https://accounts.eu.cloud.choreolabs.com", BaseDomain: "eu.cloud.choreolabs.com",
+		Environment: "prod-v2-eu", ClientID: cloudClientID, Console: "https://console.eu.cloud.choreolabs.com",
+		ObserverDomain: "obs.dp.eu.cloud.choreolabs.io",
+	},
+}
+
+// builtInCloudEnvironment reports whether env names a built-in environment.
+func builtInCloudEnvironment(env string) bool {
+	_, found := builtInCloudEnvironments[env]
+	return found
+}
+
+// observerDomain is the domain the environment's observers are served under.
+func (e cloudEnvironment) observerDomain() string {
+	if e.ObserverDomain != "" {
+		return e.ObserverDomain
+	}
+	return "obs.dp." + e.BaseDomain
 }
 
 // cloudEnvironmentName is the environment CloudEnvVar selects.
@@ -90,6 +127,9 @@ func cloudEnvironmentPath(root, env string) string {
 func (s Shell) loginCloud(flags loginFlags, root string, document contexts.Document) (loginFlags, error) {
 	env, err := cloudEnvironmentName()
 	if err != nil {
+		return flags, err
+	}
+	if err := checkCloudDeviceFlag(flags, env); err != nil {
 		return flags, err
 	}
 	name := cloudContextName(env)
@@ -178,9 +218,26 @@ func (s Shell) prepareCloudLogin(flags loginFlags) error {
 	return s.recordCloudProducts(root, env, selected.Context, s.installedDescriptors())
 }
 
+// checkCloudDeviceFlag refuses --device for a built-in environment before
+// anything is written or asked: Choreo Cloud prod registers this shell's
+// client for browser sign-in alone, with no device-code grant.
+func checkCloudDeviceFlag(flags loginFlags, env string) error {
+	if !flags.device || !builtInCloudEnvironment(env) {
+		return nil
+	}
+	return problem.New(problem.CategoryUsage, "shell.invalid_argument",
+		fmt.Sprintf("--device asks for a device-code sign-in, and Choreo Cloud %s signs in with a browser only", env)).
+		WithRecovery("Run choreo login without --device, on a machine that can open a browser.")
+}
+
+// readCloudEnvironment reads the environment's file under the state root, or,
+// when there is none, the built-in environment of that name.
 func readCloudEnvironment(root, env string) (cloudEnvironment, error) {
 	path := cloudEnvironmentPath(root, env)
 	data, err := os.ReadFile(path)
+	if builtIn, found := builtInCloudEnvironments[env]; found && errors.Is(err, fs.ErrNotExist) {
+		return builtIn, nil
+	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return cloudEnvironment{}, problem.New(problem.CategoryNotFound, "shell.cloud_environment_unknown",
 			fmt.Sprintf("no Choreo Cloud %q environment is configured on this machine", env)).
@@ -194,8 +251,8 @@ func readCloudEnvironment(root, env string) (cloudEnvironment, error) {
 	malformed := func(detail string) error {
 		return problem.New(problem.CategoryUsage, "shell.input_malformed",
 			fmt.Sprintf("the Choreo Cloud environment file %s %s", path, detail)).
-			WithRecovery("State issuer, baseDomain and environment, and optionally clientId and console, then run " +
-				"the command again.")
+			WithRecovery("State issuer, baseDomain and environment, and optionally clientId, console and " +
+				"observerDomain, then run the command again.")
 	}
 	data, err = yamldoc.ToJSON(data)
 	if err != nil {
@@ -221,6 +278,9 @@ func readCloudEnvironment(root, env string) (cloudEnvironment, error) {
 	}
 	if !hostLabels.MatchString(environment.Environment) {
 		return cloudEnvironment{}, malformed("states an environment that is not a lowercase host name label")
+	}
+	if environment.ObserverDomain != "" && !hostDomain.MatchString(environment.ObserverDomain) {
+		return cloudEnvironment{}, malformed("states an observerDomain that is not a lowercase domain name")
 	}
 	if environment.Console != "" {
 		console, ok := consoleOrigin(environment.Console)
