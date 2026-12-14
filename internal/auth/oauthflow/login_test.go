@@ -515,3 +515,34 @@ func TestBrowserLoginAsksForTheScopesThatCarryAName(t *testing.T) {
 		t.Fatalf("resolved email = %q, want the email the provider discloses under the email scope", result.Email)
 	}
 }
+
+// TestBrowserLoginSendsHideRegionSwitchOnlyWhenAsked proves the authorization
+// request carries hide_region_switch=true when the login asks for it, and no
+// such parameter otherwise.
+func TestBrowserLoginSendsHideRegionSwitchOnlyWhenAsked(t *testing.T) {
+	for _, hide := range []bool{true, false} {
+		t.Run(strconv.FormatBool(hide), func(t *testing.T) {
+			issuer := fakeissuer.New(t, fakeissuer.Options{Audience: "reference-status", AllowAnyLoopbackPort: true})
+			login := browserLogin(issuer, &recorder{}, func(authURL string) error {
+				go visit(issuer, authURL)
+				return nil
+			})
+			login.HideRegionSwitch = hide
+
+			if _, err := login.Run(testContext(t, 30*time.Second)); err != nil {
+				t.Fatalf("login: %v", err)
+			}
+			authorizations := issuer.Authorizations()
+			if len(authorizations) != 1 {
+				t.Fatalf("the login sent %d authorization requests, want one", len(authorizations))
+			}
+			query := authorizations[0]
+			if hide && query.Get("hide_region_switch") != "true" {
+				t.Errorf("hide_region_switch = %q, want true", query.Get("hide_region_switch"))
+			}
+			if !hide && query.Has("hide_region_switch") {
+				t.Errorf("hide_region_switch = %q sent on a login that did not ask for it", query.Get("hide_region_switch"))
+			}
+		})
+	}
+}

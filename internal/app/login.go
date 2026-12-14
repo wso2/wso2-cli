@@ -797,9 +797,12 @@ func (s Shell) establishSession(selected contexts.Selection, access contexts.Pro
 		Label:        access.Namespace,
 		DeviceSSO:    asksForDeviceSecret(selected.Identity, access),
 		Organization: cloudOrganization(selected.Context),
-		Tab:          tab,
-		OpenBrowser:  s.OpenBrowser,
-		Out:          s.Streams.Err,
+		// The region is chosen before the browser opens (choreo login
+		// --region), so Choreo Cloud's sign-in page must not offer to switch it.
+		HideRegionSwitch: selected.Context.WSO2Cloud(),
+		Tab:              tab,
+		OpenBrowser:      s.OpenBrowser,
+		Out:              s.Streams.Err,
 	}.Run(ctx)
 }
 

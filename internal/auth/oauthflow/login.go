@@ -151,7 +151,18 @@ type Login struct {
 	// of their paths, which issue the session in it whichever organization
 	// the browser session is in.
 	Organization string
+	// HideRegionSwitch asks Choreo Cloud's sign-in page to leave out its
+	// region dropdown, by hide_region_switch=true on every authorization
+	// request. The dropdown sends the browser to the other region's identity
+	// provider, which cannot complete this login: the region is chosen before
+	// the browser opens. A provider whose sign-in flow does not read the
+	// parameter ignores it.
+	HideRegionSwitch bool
 }
+
+// paramHideRegionSwitch is the authorization request parameter Choreo Cloud's
+// sign-in flow reads to leave out its region dropdown.
+const paramHideRegionSwitch = "hide_region_switch"
 
 // organizationEndpoint is an endpoint of one organization unit.
 func organizationEndpoint(endpoint, organization string) (string, bool) {
@@ -409,6 +420,9 @@ func (l Login) authorize(ctx context.Context, tab *Tab, config oauth2.Config, pa
 	// terms it was issued under.
 	if l.Resource != "" {
 		authOptions = append(authOptions, oauth2.SetAuthURLParam("resource", l.Resource))
+	}
+	if l.HideRegionSwitch {
+		authOptions = append(authOptions, oauth2.SetAuthURLParam(paramHideRegionSwitch, "true"))
 	}
 	if silent {
 		authOptions = append(authOptions, oauth2.SetAuthURLParam("prompt", "none"))
