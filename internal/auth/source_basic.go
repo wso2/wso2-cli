@@ -33,7 +33,7 @@ import (
 
 // BasicTokenURL is where a product at url mints a token from HTTP Basic: its
 // url, path and all, followed by the token path its module declares (ADR
-// 0033). The receipt refuses a token path that could name another host or
+// 0032). The receipt refuses a token path that could name another host or
 // climb out of the url's path, so the result stays under url.
 func BasicTokenURL(url, tokenPath string) string {
 	return strings.TrimRight(url, "/") + tokenPath

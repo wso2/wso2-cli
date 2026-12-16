@@ -328,8 +328,7 @@ answers `unauthorized_client` is reported as such. Choreo Cloud's `choreo login
 ## A product with a password
 
 > **Experimental.** The `basic` kind relies on a token route no released
-> product serves yet, and ADRs 0032 and 0033, which decide it, are still
-> proposed.
+> product serves yet, and ADR 0032, which decides it, is still proposed.
 
 A product whose module declares a basic login in its product descriptor
 can be signed in to with a username and password instead of an OAuth

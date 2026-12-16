@@ -92,7 +92,7 @@ type ProductDescriptor struct {
 	Invocation *InvocationDescriptor `json:"invocation,omitempty"`
 	// Basic declares that the product mints a token for its own API from a
 	// username and password, so a basic context may reach it. Absent for a
-	// product that does not, which no basic context may name (ADR 0033).
+	// product that does not, which no basic context may name (ADR 0032).
 	Basic *BasicDescriptor `json:"basic,omitempty"`
 }
 
