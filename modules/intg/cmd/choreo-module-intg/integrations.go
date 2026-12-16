@@ -61,11 +61,13 @@ var integrationTypes = map[string]string{
 }
 
 // integrationRuntimes maps each --runtime to the build workflow that builds it,
-// from the same tool.
+// from the same tool. Micro Integrator is left out: the tool names an
+// mi-buildpack-builder workflow the platform does not have, as it builds MI
+// with its own component types. A listing still reports an existing MI
+// integration as wso2-integrator-mi.
 var integrationRuntimes = map[string]string{
-	"wso2-integrator":    "ballerina-buildpack-builder",
-	"wso2-integrator-mi": "mi-buildpack-builder",
-	"dockerfile":         "dockerfile-builder",
+	"wso2-integrator": "ballerina-buildpack-builder",
+	"dockerfile":      "dockerfile-builder",
 }
 
 // reportedTypes maps the logical type the API reports back to the --type
@@ -398,11 +400,13 @@ func (f *integrationCreateFlags) bind(command *cobra.Command) {
 		"required when the context names none.")
 	flags.StringVar(&f.kind, "type", "", "What it is: "+strings.Join(slices.Sorted(maps.Keys(integrationTypes)), ", ")+".")
 	flags.StringVar(&f.runtime, "runtime", "", "What its source is built with: "+
-		strings.Join(slices.Sorted(maps.Keys(integrationRuntimes)), ", ")+".")
+		strings.Join(slices.Sorted(maps.Keys(integrationRuntimes)), ", ")+". dockerfile builds only the "+
+		"Dockerfile at the repository root, with the root as the build context, and needs a workload.yaml "+
+		"that declares its endpoints.")
 	flags.StringVar(&f.repo, "repo", "", "The https clone URL of a public git repository.")
 	flags.StringVar(&f.branch, "branch", "", "The branch to build.")
 	flags.StringVar(&f.path, "path", "", "The directory of the integration within the repository. "+
-		"Defaults to the repository root.")
+		"Defaults to the repository root. A dockerfile build still uses the root Dockerfile.")
 	flags.StringVar(&f.displayName, "display-name", "", "The name people see. Defaults to the integration's name.")
 	flags.StringVar(&f.description, "description", "", "What the integration does.")
 	flags.BoolVar(&f.autoDeploy, "auto-deploy", false, "Deploy to the first environment after every successful build.")
