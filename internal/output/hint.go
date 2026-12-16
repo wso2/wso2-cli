@@ -179,5 +179,5 @@ var stopWords = map[string]bool{
 	"no": true, "not": true, "now": true, "of": true, "on": true, "once": true,
 	"or": true, "reports": true, "see": true, "shows": true, "so": true, "that": true,
 	"the": true, "then": true, "this": true, "to": true, "until": true, "when": true,
-	"which": true, "will": true, "with": true, "would": true,
+	"which": true, "will": true, "with": true, "without": true, "would": true,
 }
