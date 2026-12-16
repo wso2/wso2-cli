@@ -26,10 +26,10 @@ import (
 )
 
 // TestPlanLoginDerivesTheIdentityTypeFromTheIssuer pins the identity a login
-// writes to the deployment it authenticated against: an Asgardeo issuer
-// records cloud, and any other issuer records onprem. It calls planLogin
-// directly because the package-level login tests run against a localhost fake
-// issuer, which can only ever exercise the onprem half.
+// writes to the deployment it authenticated against: an Asgardeo or Choreo
+// Cloud issuer records cloud, and any other issuer records onprem. It calls
+// planLogin directly because the package-level login tests run against a
+// localhost fake issuer, which can only ever exercise the onprem half.
 func TestPlanLoginDerivesTheIdentityTypeFromTheIssuer(t *testing.T) {
 	for _, testCase := range []struct {
 		name   string
@@ -38,6 +38,10 @@ func TestPlanLoginDerivesTheIdentityTypeFromTheIssuer(t *testing.T) {
 	}{
 		{"an Asgardeo issuer records cloud",
 			"https://api.asgardeo.io/t/acme/oauth2/token", contexts.TypeCloud},
+		{"a Choreo Cloud prod US issuer records cloud",
+			"https://accounts.cloud.choreolabs.com", contexts.TypeCloud},
+		{"a Choreo Cloud prod EU issuer records cloud",
+			"https://accounts.eu.cloud.choreolabs.com", contexts.TypeCloud},
 		{"a self-hosted issuer records onprem",
 			"https://idp.customer.example", contexts.TypeOnprem},
 	} {

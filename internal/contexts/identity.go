@@ -136,10 +136,13 @@ func Providers() []string {
 // so the document tells the truth about the deployment kind — a login against
 // Asgardeo must not record WSO2's own cloud as an on-premises deployment.
 //
-// Two zones are WSO2-operated clouds: asgardeo.io, where Asgardeo issuers live
-// on api.asgardeo.io, and cloud.wso2.com, where Choreo Cloud serves its identity
-// provider per environment. Each whole zone is recognized so a regional,
-// per-environment or future host is described the same way.
+// Three zones are WSO2-operated clouds: asgardeo.io, where Asgardeo issuers
+// live on api.asgardeo.io; cloud.wso2.com, where Choreo Cloud serves its
+// identity provider per non-production environment; and cloud.choreolabs.com,
+// where Choreo Cloud prod serves one identity provider per region
+// (accounts.cloud.choreolabs.com for US, accounts.eu.cloud.choreolabs.com for
+// EU). Each whole zone is recognized so a regional, per-environment or future
+// host is described the same way.
 // A URL that does not parse yields TypeOnprem — the open-world default — but
 // login refuses such a URL before this question is ever asked.
 func IdentityTypeForIssuer(issuer string) string {
@@ -147,7 +150,7 @@ func IdentityTypeForIssuer(issuer string) string {
 	if err != nil {
 		return TypeOnprem
 	}
-	if host := parsed.Hostname(); asgardeoHost(host) || wso2CloudHost(host) {
+	if host := parsed.Hostname(); asgardeoHost(host) || wso2CloudHost(host) || choreoProdHost(host) {
 		return TypeCloud
 	}
 	return TypeOnprem
@@ -157,6 +160,13 @@ func IdentityTypeForIssuer(issuer string) string {
 // one terminal DNS root dot trimmed as asgardeoHost does.
 func wso2CloudHost(host string) bool {
 	return inZone(host, "cloud.wso2.com")
+}
+
+// choreoProdHost reports whether a host lies in the cloud.choreolabs.com zone,
+// Choreo Cloud prod. Only that zone, as only cloud.wso2.com of wso2.com: a
+// choreolabs.com host outside it is not known to be a WSO2-operated cloud.
+func choreoProdHost(host string) bool {
+	return inZone(host, "cloud.choreolabs.com")
 }
 
 // asgardeoHost reports whether a host lies in the asgardeo.io zone. It is the
