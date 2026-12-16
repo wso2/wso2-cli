@@ -52,10 +52,9 @@ whose module opts in (`am` here):
     choreo am agents list --context local-am
     choreo logout --context local-am  # removes the stored password
 
-Login names the context. A bare `choreo login` logs in to the WSO2 Cloud
-context when `CHOREO_CLOUD_ENV` is set, and otherwise asks which context or
-takes the selected one, so it reaches `local-am` only when that is the one
-context or the selected one.
+Login names the context. Without `--context`, `choreo login` picks its
+target as it does for any other kind, so `--context` is the one way to be
+sure it reaches `local-am`.
 
 CI, password read from a named environment variable, no login step:
 
