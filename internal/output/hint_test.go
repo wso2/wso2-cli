@@ -37,6 +37,7 @@ func TestHintMarksCommandsInsideSentences(t *testing.T) {
 		"The Choreo CLI names no command here.":                                                            "The Choreo CLI names no command here.",
 		"Did you mean choreo reference status?":                                                            "Did you mean `choreo reference status`?",
 		"Valid keys: output, catalog-origin.":                                                              "Valid keys: output, catalog-origin.",
+		"Run choreo login without --device, on a machine that can open a browser.":                         "Run `choreo login` without --device, on a machine that can open a browser.",
 	}
 	for text, want := range cases {
 		if got := Hint(&bytes.Buffer{}, text); got != want {

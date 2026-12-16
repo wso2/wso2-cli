@@ -187,7 +187,7 @@ func (s Shell) rootCommand() *cobra.Command {
 	declareContextFlag(root.Flags())
 
 	root.AddCommand(s.configCommand(), s.contextCommand(), s.doctorCommand(),
-		s.loginCommand(), s.logoutCommand(), s.productCommand(), s.moduleAliasCommand(), s.orgCommand(), s.projectCommand(), s.skillCommand(), s.versionCommand(),
+		s.loginCommand(), s.logoutCommand(), s.productCommand(), s.moduleAliasCommand(), s.orgCommand(), s.projectCommand(), s.regionCommand(), s.skillCommand(), s.versionCommand(),
 		s.whoamiCommand())
 
 	// Cobra's generated help command describes itself generically. The shell
@@ -745,6 +745,8 @@ func (s Shell) loginCommand() *cobra.Command {
 		"Authorize only the login session, not the products.")
 	command.Flags().BoolVar(&flags.device, "device", false,
 		"Sign in with a device code. Recorded on a context this login creates.")
+	command.Flags().StringVar(&flags.region, "region", "",
+		"Sign in to this Choreo Cloud region, us or eu, selecting its context. US when nothing else names a context.")
 	declareContextFlag(command.Flags())
 	return command
 }

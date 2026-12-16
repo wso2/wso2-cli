@@ -157,6 +157,7 @@ func (s Shell) whoami(command *cobra.Command) error {
 		}
 		report.Configured = true
 		report.Context = selected.Context.Name
+		report.Region = contextRegion(selected.Context)
 		report.Issuer = selected.Context.Login.Issuer
 		report.reportedOrganization = organizationOf(nil, selected.Context.Organization)
 
@@ -293,7 +294,10 @@ type whoamiReport struct {
 	// of empty strings.
 	Configured bool   `json:"configured"`
 	Context    string `json:"context"`
-	Issuer     string `json:"issuer"`
+	// Region is the Choreo Cloud prod region the context signs in to, us or
+	// eu, and empty and absent from JSON for any other context.
+	Region string `json:"region,omitempty"`
+	Issuer string `json:"issuer"`
 	reportedOrganization
 	// Subject is unknownSubject for a pre-R6 session, and empty when there is
 	// no session at all — see whoamiSessionNone.
@@ -355,10 +359,11 @@ type whoamiProduct struct {
 // rendering, for a script or a reader diagnosing a sign-in, rather than making
 // the one question most people ask answer in eight rows.
 func (w whoamiReport) fields() [][2]string {
-	fields := [][2]string{
-		{"Context", w.Context},
-		{"Email", signedInAs(w.Email, w.Name, w.Subject)},
+	fields := [][2]string{{"Context", w.Context}}
+	if w.Region != "" {
+		fields = append(fields, [2]string{"Region", regionLabel(w.Region)})
 	}
+	fields = append(fields, [2]string{"Email", signedInAs(w.Email, w.Name, w.Subject)})
 	if w.label != "" {
 		fields = append(fields, [2]string{"Organization", w.label})
 	}

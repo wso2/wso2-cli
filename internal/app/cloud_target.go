@@ -119,16 +119,23 @@ func cloudEnvironmentPath(root, env string) string {
 	return filepath.Join(root, "cloud", env+".yaml")
 }
 
-// loginCloud returns the flags that log in to the selected environment's
-// context, selecting it, and writing it first when this machine has none. A
-// context it writes records its environment and the Cloud products installed;
-// for one already there, prepareCloudLogin does the same work any login of a
-// Cloud context does.
+// loginCloud returns the flags that log in to the environment CHOREO_CLOUD_ENV
+// names, as loginCloudEnvironment does.
 func (s Shell) loginCloud(flags loginFlags, root string, document contexts.Document) (loginFlags, error) {
 	env, err := cloudEnvironmentName()
 	if err != nil {
 		return flags, err
 	}
+	return s.loginCloudEnvironment(flags, env, root, document)
+}
+
+// loginCloudEnvironment returns the flags that log in to the named environment's
+// context, selecting it, and writing it first when this machine has none. A
+// context it writes records its environment and the Cloud products installed;
+// for one already there, prepareCloudLogin does the same work any login of a
+// Cloud context does.
+func (s Shell) loginCloudEnvironment(flags loginFlags, env, root string,
+	document contexts.Document) (loginFlags, error) {
 	if err := checkCloudDeviceFlag(flags, env); err != nil {
 		return flags, err
 	}

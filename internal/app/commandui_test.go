@@ -33,7 +33,7 @@ import (
 )
 
 func TestCommandNamesAreDerivedFromTheShellCommandTree(t *testing.T) {
-	if got, want := app.CommandNames(), []string{"completion", "config", "context", "doctor", "help", "login", "logout", "module", "org", "product", "project", "skill", "version", "whoami"}; !slices.Equal(got, want) {
+	if got, want := app.CommandNames(), []string{"completion", "config", "context", "doctor", "help", "login", "logout", "module", "org", "product", "project", "region", "skill", "version", "whoami"}; !slices.Equal(got, want) {
 		t.Errorf("CommandNames() = %v, want %v", got, want)
 	}
 }
@@ -128,7 +128,8 @@ func TestAProductCommandTypedWithoutItsNamespaceSuggestsTheNamespace(t *testing.
 		{"status", "Did you mean `choreo reference status`?", ""},
 		{"stauts", "Did you mean `choreo reference status`?", ""},
 		// A close product command is not offered beside a close shell command.
-		{"vesion", "Did you mean `choreo version`?", "choreo reference versions"},
+		// region is as close to vesion as a typo goes, so both are offered.
+		{"vesion", "Did you mean `choreo region` or `choreo version`?", "choreo reference versions"},
 	} {
 		t.Run(test.typed, func(t *testing.T) {
 			shell, _, errOut := newShell(t)
@@ -648,6 +649,7 @@ Core commands
    org           Show and change the organization the selected context runs within.
    product       Install, list, and update the Choreo product CLIs from the catalog.
    project       Select, create, and delete Choreo Cloud projects.
+   region        Show and change the Choreo Cloud region commands run against: US or EU.
    skill         Install, update, and delete the choreo-cli skill for your coding agents.
    whoami        Show who is signed in, to which context, and with what session.
 

@@ -100,7 +100,8 @@ func TestLoginRefusals(t *testing.T) {
 		env  map[string]string
 		code string
 	}{
-		{"no context", nil, nil, nil, "auth.context_not_selected"},
+		// With nothing named, a first login signs in to Choreo Cloud US.
+		{"no context", nil, []string{"--no-input"}, nil, "auth.context_not_selected"},
 		{"no-input flag", browserDoc, []string{"--no-input"}, nil, "auth.non_interactive"},
 		{"no-input environment", browserDoc, nil,
 			map[string]string{"CHOREO_NO_INPUT": "1"}, "auth.non_interactive"},

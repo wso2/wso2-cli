@@ -51,6 +51,12 @@ func (s Shell) resolveLoginTarget(flags loginFlags) (loginFlags, error) {
 	}
 	may, _ := s.mayPrompt(flags.noInput)
 
+	// --region names its context, and regionFlagConflict has refused every
+	// other way of naming one beside it. It wins over CHOREO_CONTEXT, which
+	// is not on this command line.
+	if flags.region != "" {
+		return s.loginRegion(flags, flags.region, root, document)
+	}
 	if flags.contextName != "" {
 		if declaresContext(document, flags.contextName) {
 			return flags, nil
@@ -71,14 +77,16 @@ func (s Shell) resolveLoginTarget(flags loginFlags) (loginFlags, error) {
 	if os.Getenv(CloudEnvVar) != "" {
 		return s.loginCloud(flags, root, document)
 	}
+	// A first login with nothing named signs in to Choreo Cloud prod in the
+	// default region, with or without a terminal: an agent runs it in the
+	// background while a person signs in. A custom issuer is set up with
+	// choreo context create, or choreo login --url. Under --no-input a
+	// browser sign-in is refused anyway, so nothing is written for it.
+	if len(document.Contexts) == 0 && s.nonInteractiveControl(flags.noInput) == "" {
+		return s.loginRegion(flags, defaultRegion, root, document)
+	}
 	if !may {
 		return flags, nil
-	}
-	if len(document.Contexts) == 0 {
-		if _, err := fmt.Fprintln(s.Streams.Err, "No contexts yet. Let's create one."); err != nil {
-			return flags, err
-		}
-		return s.askNewLoginTarget(flags)
 	}
 
 	choice, err := s.choose("Log in to:", []wizard.Option{
