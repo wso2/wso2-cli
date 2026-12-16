@@ -106,8 +106,8 @@ func (s Shell) contextCreateCommand() *cobra.Command {
 	f.StringVar(&flags.clientSecretVariable, "client-secret-variable", "",
 		"The environment variable holding a client secret: the context logs in with client credentials.")
 	f.BoolVar(&flags.basic, "basic", false,
-		"Log in to Agent Manager (--login-product am) with a username and password. Experimental.")
-	f.StringVar(&flags.username, "username", "", "The Agent Manager user a --basic context signs in as.")
+		"Log in to the login product with a username and password, where its module accepts one. Experimental.")
+	f.StringVar(&flags.username, "username", "", "The user a --basic context signs in as.")
 	f.StringVar(&flags.passwordVariable, "password-variable", "",
 		"The environment variable holding the --basic password, for a context with no login step. "+
 			"Implies --basic.")
@@ -130,10 +130,8 @@ func (s Shell) contextCreate(command *cobra.Command, name string, flags contextC
 	if err != nil {
 		return err
 	}
-	if flags.url != "" && flags.loginProduct == "" && flags.issuer == "" {
-		if flags.basic {
-			flags.loginProduct = contexts.BasicProduct
-		} else if flags.loginProduct, err = s.defaultLoginProduct(); err != nil {
+	if flags.url != "" && flags.loginProduct == "" && flags.issuer == "" && !flags.basic {
+		if flags.loginProduct, err = s.defaultLoginProduct(); err != nil {
 			return err
 		}
 	}
@@ -452,7 +450,7 @@ func (c contextCreated) next() string {
 	switch {
 	case c.Kind == contexts.KindBasic && c.PasswordVariable != "":
 		return fmt.Sprintf("Set %s to the password, then run choreo %s status%s.", c.PasswordVariable,
-			contexts.BasicProduct, context)
+			c.LoginProduct, context)
 	case c.Kind == contexts.KindBasic:
 		return fmt.Sprintf("Run choreo login%s to store the password.", context)
 	case c.Kind == contexts.KindClientCredentials:

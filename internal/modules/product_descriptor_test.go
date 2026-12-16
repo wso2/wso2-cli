@@ -257,3 +257,48 @@ func TestAMalformedInvocationBlockIsRefused(t *testing.T) {
 		})
 	}
 }
+
+func basicDescriptor() *modules.ProductDescriptor {
+	return &modules.ProductDescriptor{
+		Audience: modules.AudienceResource, Grant: "exchange",
+		Basic: &modules.BasicDescriptor{TokenPath: "/api/v1/auth/token"},
+	}
+}
+
+func TestABasicBlockRoundTripsThroughTheReceipt(t *testing.T) {
+	receipt := validReceipt()
+	receipt.Capabilities.Product = basicDescriptor()
+	encoded, err := receipt.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(encoded), `"tokenPath": "/api/v1/auth/token"`) {
+		t.Errorf("the basic block is not encoded as module.json states it:\n%s", encoded)
+	}
+	decoded, err := modules.DecodeReceipt(encoded)
+	if err != nil {
+		t.Fatalf("decoding: %v", err)
+	}
+	if got := decoded.Capabilities.Product.Basic; got == nil || got.TokenPath != "/api/v1/auth/token" {
+		t.Errorf("basic = %+v", got)
+	}
+}
+
+func TestATokenPathThatIsNotAPathIsRefused(t *testing.T) {
+	for _, path := range []string{"", "api/token", "//elsewhere.example/token", "https://elsewhere.example/token",
+		"/api/../token", "/api/token?x=1", "/api/token#x", "/api//token", "/api/token\\x", "/api/to ken"} {
+		t.Run(path, func(t *testing.T) {
+			receipt := validReceipt()
+			receipt.Capabilities.Product = basicDescriptor()
+			receipt.Capabilities.Product.Basic.TokenPath = path
+			err := receipt.Validate()
+			var reported problem.Problem
+			if !errors.As(err, &reported) || reported.Code != "modules.receipt_malformed" {
+				t.Fatalf("validation returned %v, want modules.receipt_malformed", err)
+			}
+			if !strings.Contains(reported.Message, "basic") {
+				t.Errorf("the refusal %q does not name the basic block", reported.Message)
+			}
+		})
+	}
+}

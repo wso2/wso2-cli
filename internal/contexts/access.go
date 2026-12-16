@@ -93,7 +93,7 @@ func (i Account) atLoginIssuer(access ProductAccess) ProductAccess {
 
 func (i Account) loginAccess() ProductAccess {
 	if i.Auth.Kind == KindBasic {
-		access, _ := i.basicAccess(BasicProduct)
+		access, _ := i.basicAccess(i.LoginProduct)
 		return access
 	}
 	access := ProductAccess{

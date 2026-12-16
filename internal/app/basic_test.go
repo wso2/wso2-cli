@@ -41,10 +41,11 @@ const (
 func basicShell(t *testing.T) (app.Shell, *fakeagentmanager.Server) {
 	t.Helper()
 	shell, _, _ := newContextShell(t)
-	installFixture(t, shell, fixture.Module{Namespace: contexts.BasicProduct, Version: "0.1.0",
+	installFixture(t, shell, fixture.Module{Namespace: "am", Version: "0.1.0",
 		AuthAudiences: []string{"agent-management"}, CommandTree: guidedTree(), Product: &modules.ProductDescriptor{
 			Audience: modules.AudienceResource, Scopes: []string{"amp:agent:read"},
 			Grant: contexts.GrantExchange, Gateway: &modules.GatewayDescriptor{Audience: modules.AudienceResource},
+			Basic: &modules.BasicDescriptor{TokenPath: fakeagentmanager.TokenPath},
 		}})
 	return shell, fakeagentmanager.New(t, fakeagentmanager.Options{Username: amUser, Password: amPassword})
 }
@@ -90,7 +91,7 @@ func TestContextCreateWritesABasicContext(t *testing.T) {
 
 func TestPasswordVariableImpliesBasicAndStoresNothing(t *testing.T) {
 	shell, am := basicShell(t)
-	mustRun(t, shell, "context", "create", "ci-am", "--url", am.URL, "--username", amUser,
+	mustRun(t, shell, "context", "create", "ci-am", "--login-product", "am", "--url", am.URL, "--username", amUser,
 		"--password-variable", "AM_PASSWORD")
 	found, _ := loadDocument(t, shell).Find("ci-am")
 	if found.Login.Kind != contexts.KindBasic || found.Login.PasswordVariable != "AM_PASSWORD" ||
@@ -101,13 +102,18 @@ func TestPasswordVariableImpliesBasicAndStoresNothing(t *testing.T) {
 
 func TestContextCreateRefusesABasicLineItCannotWrite(t *testing.T) {
 	cases := map[string][]string{
-		"no username":             {"--url", "http://localhost:9000", "--basic"},
-		"plain http off loopback": {"--url", "http://am.example:9000", "--basic", "--username", amUser},
-		"another login product":   {"--login-product", "iam", "--url", "http://localhost:9000", "--basic", "--username", amUser},
-		"a client secret":         {"--url", "http://localhost:9000", "--basic", "--username", amUser, "--client-secret-variable", "S"},
-		"a value for a variable":  {"--url", "http://localhost:9000", "--username", amUser, "--password-variable", "hunter2"},
-		"credentials in the url":  {"--url", "http://admin:hunter2@localhost:9000", "--basic", "--username", amUser},
-		"a username alone":        {"--login-product", "iam", "--url", "http://localhost:9000", "--username", amUser},
+		"no username":             {"--login-product", "am", "--url", "http://localhost:9000", "--basic"},
+		"no login product":        {"--url", "http://localhost:9000", "--basic", "--username", amUser},
+		"plain http off loopback": {"--login-product", "am", "--url", "http://am.example:9000", "--basic", "--username", amUser},
+		"a product with no basic login": {"--login-product", "iam", "--url", "http://localhost:9000", "--basic",
+			"--username", amUser},
+		"a client secret": {"--login-product", "am", "--url", "http://localhost:9000", "--basic", "--username", amUser,
+			"--client-secret-variable", "S"},
+		"a value for a variable": {"--login-product", "am", "--url", "http://localhost:9000", "--username", amUser,
+			"--password-variable", "hunter2"},
+		"credentials in the url": {"--login-product", "am", "--url", "http://admin:hunter2@localhost:9000", "--basic",
+			"--username", amUser},
+		"a username alone": {"--login-product", "iam", "--url", "http://localhost:9000", "--username", amUser},
 	}
 	for name, args := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -208,7 +214,7 @@ func TestLoginUnderNoInputWithNoStoredPasswordNamesBothWaysIn(t *testing.T) {
 
 func TestAPasswordVariableContextNeedsNoLogin(t *testing.T) {
 	shell, am := basicShell(t)
-	mustRun(t, shell, "context", "create", "ci-am", "--url", am.URL, "--username", amUser,
+	mustRun(t, shell, "context", "create", "ci-am", "--login-product", "am", "--url", am.URL, "--username", amUser,
 		"--password-variable", "AM_PASSWORD")
 	code, _, errOut := run(t, shell, "login", "--context", "ci-am")
 	if code != exit.AuthPolicy {
@@ -233,7 +239,7 @@ func TestLogoutRemovesTheStoredPassword(t *testing.T) {
 
 func TestApplyingAFileThatMovesTheURLEndsTheStoredPasswordAfterAsking(t *testing.T) {
 	redefined := func(amURL string) string {
-		return fmt.Sprintf(`{"contexts": [{"name": "local-am", "login": {"kind": "basic", "username": %q},
+		return fmt.Sprintf(`{"contexts": [{"name": "local-am", "login": {"kind": "basic", "username": %q, "product": "am"},
   "products": {"am": {"url": %q}}}]}`, amUser, amURL)
 	}
 	for _, answer := range []string{"n", "y"} {
@@ -276,7 +282,7 @@ func TestApplyingTheSameBasicContextKeepsThePassword(t *testing.T) {
 	shell.Reader = strings.NewReader(amPassword + "\n")
 	mustRun(t, shell, "login", "--context", "local-am")
 	file := writeFile(t, fmt.Sprintf(`{"contexts": [{"name": "local-am", "login": {"kind": "basic",
-  "username": %q}, "products": {"am": {"url": %q}}}]}`, amUser, am.URL))
+  "username": %q, "product": "am"}, "products": {"am": {"url": %q}}}]}`, amUser, am.URL))
 	shell.Reader = failIfReadReader{t}
 	mustRun(t, shell, "context", "apply", "-f", file, "--no-install")
 	if _, ok := storedPassword(t, shell); !ok {
@@ -377,5 +383,86 @@ func TestAmHelpOnABasicContextWithNoPasswordNamesLogin(t *testing.T) {
 	out := mustRun(t, shell, "help", "am")
 	if !strings.Contains(out, "choreo login") {
 		t.Fatalf("the next line does not name choreo login:\n%s", out)
+	}
+}
+
+func TestContextCreateWritesNoBasicContextOnAProductThatDeclaresNone(t *testing.T) {
+	shell, _ := basicShell(t)
+	code, out, errOut := run(t, shell, "context", "create", "x", "--login-product", "iam",
+		"--url", "http://localhost:9000", "--basic", "--username", amUser)
+	if code != exit.Usage || !strings.Contains(errOut, "basic") {
+		t.Fatalf("exit %d: %s%s", code, out, errOut)
+	}
+	if _, found := loadDocument(t, shell).Find("x"); found {
+		t.Fatal("the context was written")
+	}
+}
+
+// optedInShell is basicShell with a second product whose module declares a
+// basic login of its own, served at its own path.
+func optedInShell(t *testing.T) (app.Shell, *fakeagentmanager.Server) {
+	t.Helper()
+	const path = "/auth/v2/token"
+	shell, _ := basicShell(t)
+	installFixture(t, shell, fixture.Module{Namespace: "widget", Version: "0.1.0",
+		AuthAudiences: []string{"widget"}, CommandTree: guidedTree(), Product: &modules.ProductDescriptor{
+			Audience: modules.AudienceResource, Grant: contexts.GrantExchange,
+			Basic: &modules.BasicDescriptor{TokenPath: path},
+		}})
+	return shell, fakeagentmanager.New(t, fakeagentmanager.Options{Username: amUser, Password: amPassword,
+		TokenPath: path})
+}
+
+func TestAnyProductWhoseModuleOptsInTakesABasicLogin(t *testing.T) {
+	shell, product := optedInShell(t)
+	mustRun(t, shell, "context", "create", "local-widget", "--login-product", "widget",
+		"--url", product.URL, "--basic", "--username", amUser, "--use")
+	shell.Reader = strings.NewReader(amPassword + "\n")
+	out := mustRun(t, shell, "login", "--context", "local-widget")
+	if product.TokenRequests() != 1 || product.LastPath() != "/auth/v2/token" {
+		t.Fatalf("the password was proved at %q (%d requests)", product.LastPath(), product.TokenRequests())
+	}
+	if !strings.Contains(out, "widget") {
+		t.Errorf("the report does not name the product:\n%s", out)
+	}
+	found, _ := loadDocument(t, shell).Find("local-widget")
+	if _, err := (session.Store{StateRoot: shell.StateRoot}).LoadPassword(found.CredentialRef); err != nil {
+		t.Fatalf("the password was not stored: %v", err)
+	}
+}
+
+func TestLoginSpendsNoPasswordAtAProductWhoseModuleNoLongerOptsIn(t *testing.T) {
+	shell, product := optedInShell(t)
+	mustRun(t, shell, "context", "create", "local-widget", "--login-product", "widget",
+		"--url", product.URL, "--basic", "--username", amUser, "--use")
+	installFixture(t, shell, fixture.Module{Namespace: "widget", Version: "0.2.0",
+		AuthAudiences: []string{"widget"}, CommandTree: guidedTree(), Product: &modules.ProductDescriptor{
+			Audience: modules.AudienceResource, Grant: contexts.GrantExchange,
+		}})
+	shell.Reader = failIfReadReader{t}
+	code, out, errOut := run(t, shell, "login", "--context", "local-widget")
+	if code == exit.OK || !strings.Contains(errOut, "basic") {
+		t.Fatalf("exit %d: %s%s", code, out, errOut)
+	}
+	if product.TokenRequests() != 0 {
+		t.Fatal("the password was spent")
+	}
+}
+
+func TestApplyRefusesABasicContextOnAProductThatDeclaresNone(t *testing.T) {
+	// iam declares a descriptor with no basic block; reference declares none.
+	for _, product := range []string{"iam", "reference"} {
+		t.Run(product, func(t *testing.T) {
+			shell, _ := basicShell(t)
+			file := writeFile(t, fmt.Sprintf(`{"contexts": [{"name": "x", "login": {"kind": "basic",
+  "username": %q, "product": %q}, "products": {%q: {"url": "http://localhost:9000"}}}]}`, amUser, product, product))
+			code, out, errOut := run(t, shell, "context", "apply", "-f", file, "--no-install")
+			if code == exit.OK || !strings.Contains(errOut, "basic") {
+				t.Fatalf("exit %d: %s%s", code, out, errOut)
+			}
+			if _, found := loadDocument(t, shell).Find("x"); found {
+				t.Fatal("the context was written")
+			}
+		})
 	}
 }

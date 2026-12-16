@@ -90,6 +90,20 @@ type ProductDescriptor struct {
 	// resource no context records. Absent for a module that does not, which
 	// has the api record refused.
 	Invocation *InvocationDescriptor `json:"invocation,omitempty"`
+	// Basic declares that the product mints a token for its own API from a
+	// username and password, so a basic context may reach it. Absent for a
+	// product that does not, which no basic context may name (ADR 0033).
+	Basic *BasicDescriptor `json:"basic,omitempty"`
+}
+
+// AcceptsBasic reports whether a basic context may log in to the product.
+func (d *ProductDescriptor) AcceptsBasic() bool { return d != nil && d.Basic != nil }
+
+// BasicDescriptor is where a product mints a token from HTTP Basic. It names
+// a path and never a host: the password goes only to the context's own url.
+type BasicDescriptor struct {
+	// TokenPath is appended to the context's url, after any path it has.
+	TokenPath string `json:"tokenPath"`
 }
 
 // InvocationDescriptor is what a module declares about calling the APIs its
@@ -212,6 +226,10 @@ func (d ProductDescriptor) validate() error {
 			}
 		}
 	}
+	if d.Basic != nil && !plainPath(d.Basic.TokenPath) {
+		return refuse(fmt.Sprintf("whose basic block has a token path %q that is not an absolute path with no "+
+			"query, fragment, empty or dot segment", d.Basic.TokenPath))
+	}
 	if d.Invocation != nil {
 		if d.Invocation.Audience != AudienceResource {
 			return refuse(fmt.Sprintf("whose invocation block has an audience kind %q, and an API is named only by %s",
@@ -224,4 +242,19 @@ func (d ProductDescriptor) validate() error {
 		}
 	}
 	return nil
+}
+
+// plainPath reports whether path can only extend a url's path: it cannot
+// name another host, climb out of the url's own path, or start a query.
+func plainPath(path string) bool {
+	if !strings.HasPrefix(path, "/") || strings.ContainsAny(path, "?#\\%") ||
+		strings.ContainsFunc(path, func(r rune) bool { return r <= ' ' || r == 0x7f }) {
+		return false
+	}
+	for _, segment := range strings.Split(path[1:], "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return false
+		}
+	}
+	return true
 }

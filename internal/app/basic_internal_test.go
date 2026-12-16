@@ -33,10 +33,10 @@ func TestAPasswordVariableIsWithheldFromTheModuleEvenUnderItsPrefix(t *testing.T
 	identity := contexts.Context{
 		Name: "ci-am", Type: contexts.TypeOnprem,
 		Login: contexts.Login{Kind: contexts.KindBasic, Username: "admin", PasswordVariable: variable,
-			Product: contexts.BasicProduct},
-		Products: map[string]contexts.Product{contexts.BasicProduct: {Endpoint: "https://am.example"}},
+			Product: "am"},
+		Products: map[string]contexts.Product{"am": {Endpoint: "https://am.example"}},
 	}.Account()
-	environment := strings.Join(modules.SanitizedEnvironment(contexts.BasicProduct,
+	environment := strings.Join(modules.SanitizedEnvironment("am",
 		credentialVariables(identity)...), "\n")
 	if strings.Contains(environment, variable) || strings.Contains(environment, "canary-am-password") {
 		t.Fatalf("the module environment carries the password:\n%s", environment)

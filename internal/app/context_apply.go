@@ -251,7 +251,7 @@ func (c inputContext) validate() error {
 		}
 	case c.Login.Kind == contexts.KindBasic || c.Login.Username != "" || c.Login.PasswordVariable != "":
 		// A basic login names no issuer; the document's own validation
-		// holds it to the am product.
+		// holds it to its login product.
 	case c.Login.Issuer == "" || c.Login.ClientID == "":
 		return inputProblem(fmt.Sprintf("gives the context %q neither a login product nor an issuer and "+
 			"client id to log in through", c.Name))
@@ -357,9 +357,6 @@ func (c inputContext) resolve(lookup descriptorLookup) (contexts.Context, error)
 // and the document's own validation refuses what a basic context may not
 // reach.
 func (c inputContext) resolveBasic(login contexts.Login) (contexts.Context, error) {
-	if login.Product == "" {
-		login.Product = contexts.BasicProduct
-	}
 	resolved := contexts.Context{
 		Name: c.Name, Type: c.Type, Login: login, Organization: c.Organization, Project: c.Project,
 	}
@@ -472,6 +469,9 @@ func (s Shell) contextApply(command *cobra.Command, flags applyFlags) error {
 	for _, context := range file.Contexts {
 		built, err := context.resolve(lookup)
 		if err != nil {
+			return err
+		}
+		if err := s.refuseUnacceptedBasic(built); err != nil {
 			return err
 		}
 		resolved = append(resolved, built)
@@ -835,4 +835,20 @@ func productDrift(namespace string, descriptor modules.ProductDescriptor, contex
 func sameScopes(a, b []string) bool {
 	left, right := slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b))
 	return slices.Equal(slices.Compact(left), slices.Compact(right))
+}
+
+// refuseUnacceptedBasic refuses a basic context whose login product is
+// installed and declares no basic login, a module with no descriptor at all
+// among them. One left uninstalled is taken as written, as every product is,
+// and login and the broker check it once it is installed.
+func (s Shell) refuseUnacceptedBasic(built contexts.Context) error {
+	if built.Login.Kind != contexts.KindBasic || built.Login.Product == "" {
+		return nil
+	}
+	installed, _ := s.installedProduct(built.Login.Product)
+	if installed == nil || installed.Receipt.Capabilities.Product.AcceptsBasic() {
+		return nil
+	}
+	return inputProblem(fmt.Sprintf("logs the context %q in with a %s login through the %q product, whose "+
+		"installed module does not accept one", built.Name, contexts.KindBasic, built.Login.Product))
 }

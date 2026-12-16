@@ -471,7 +471,7 @@ func issuerCheck(selected *contexts.Selection) (doctorFinding, *problem.Problem)
 	}
 	if selected.Identity.Auth.Kind == contexts.KindBasic {
 		return notApplicableFinding(checkIssuer,
-			"the selected context logs in to Agent Manager with a password, through no issuer"), nil
+			"the selected context logs in to its product with a password, through no issuer"), nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), onlineProbeTimeout)
 	defer cancel()

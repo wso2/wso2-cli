@@ -49,17 +49,18 @@ func basicBroker(t *testing.T, am *fakeagentmanager.Server) *auth.Broker {
 	keyring.MockInit()
 	root := t.TempDir()
 	broker := &auth.Broker{
-		Namespace:    contexts.BasicProduct,
-		Capabilities: modules.Capabilities{AuthAudiences: []string{amAudience}, AuthScopes: []string{"amp:agent:read"}},
+		Namespace: "am",
+		Capabilities: modules.Capabilities{AuthAudiences: []string{amAudience}, AuthScopes: []string{"amp:agent:read"},
+			Product: basicProduct(fakeagentmanager.TokenPath)},
 		Selection: contexts.Selection{
 			Context: contexts.Context{Name: "local-am"},
 			Identity: contexts.Account{
 				Name: "local-am", Type: contexts.TypeOnprem,
 				Auth: contexts.AccountAuth{Kind: contexts.KindBasic, Username: basicUsername, CredentialRef: "local-am"},
 				Products: map[string]contexts.Product{
-					contexts.BasicProduct: {Endpoint: am.URL},
+					"am": {Endpoint: am.URL},
 				},
-				LoginProduct: contexts.BasicProduct,
+				LoginProduct: "am",
 			},
 		},
 		StateRoot:  root,
@@ -145,8 +146,8 @@ func TestABasicContextReadsAPasswordVariable(t *testing.T) {
 func TestABasicContextHandsItsGatewayTheSameToken(t *testing.T) {
 	am := newAM(t)
 	broker := basicBroker(t, am)
-	broker.Capabilities.Product = &modules.ProductDescriptor{Gateway: &modules.GatewayDescriptor{}}
-	broker.Selection.Identity.Products[contexts.BasicProduct] = contexts.Product{Endpoint: am.URL,
+	broker.Capabilities.Product.Gateway = &modules.GatewayDescriptor{}
+	broker.Selection.Identity.Products["am"] = contexts.Product{Endpoint: am.URL,
 		Gateway: &contexts.Gateway{Endpoint: "https://gateway.example"}}
 	request := amRequest()
 	request.Record = contexts.GatewayRecord
@@ -233,7 +234,7 @@ func TestAgentManagersAnswerIsCheckedBeforeTheModuleGetsIt(t *testing.T) {
 	}
 }
 
-func TestABasicContextReachesAmAlone(t *testing.T) {
+func TestABasicContextReachesItsLoginProductAlone(t *testing.T) {
 	am := newAM(t)
 	broker := basicBroker(t, am)
 	broker.Namespace = "intg"
@@ -299,14 +300,16 @@ func TestATokenThatExpiresWhileItIsFetchedIsRefused(t *testing.T) {
 		}
 		return acquiredAt.Add(2 * time.Second)
 	}
-	_, err := auth.MintBasic(context.Background(), am.Client(), am.URL, basicUsername, basicPassword, clock)
+	_, err := auth.MintBasic(context.Background(), am.Client(), auth.BasicTokenURL(am.URL, fakeagentmanager.TokenPath),
+		basicUsername, basicPassword, clock)
 	assertCode(t, err, "auth.discovery_failed")
 }
 
 func TestTheTokenRouteKeepsTheURLsPathPrefix(t *testing.T) {
 	am := newAM(t)
-	_, _ = auth.MintBasic(context.Background(), am.Client(), am.URL+"/agent-manager/", basicUsername,
-		basicPassword, func() time.Time { return acquiredAt })
+	_, _ = auth.MintBasic(context.Background(), am.Client(),
+		auth.BasicTokenURL(am.URL+"/agent-manager/", fakeagentmanager.TokenPath), basicUsername, basicPassword,
+		func() time.Time { return acquiredAt })
 	if path := am.LastPath(); path != "/agent-manager/api/v1/auth/token" {
 		t.Fatalf("the token was asked for at %q", path)
 	}
@@ -327,5 +330,51 @@ func TestARejectedPasswordVariableIsNamedToThePersonAlone(t *testing.T) {
 	}
 	if !strings.Contains(denial.Reported().Recovery, basicPasswordVar) {
 		t.Errorf("the person is not told which variable to set: %+v", denial.Reported())
+	}
+}
+
+func basicProduct(tokenPath string) *modules.ProductDescriptor {
+	return &modules.ProductDescriptor{Audience: modules.AudienceResource, Grant: contexts.GrantExchange,
+		Basic: &modules.BasicDescriptor{TokenPath: tokenPath}}
+}
+
+func TestAModuleThatDeclaresNoBasicBlockIsRefusedBeforeThePasswordIsSpent(t *testing.T) {
+	for name, descriptor := range map[string]*modules.ProductDescriptor{
+		"no descriptor":  nil,
+		"no basic block": {Audience: modules.AudienceResource, Grant: contexts.GrantExchange},
+	} {
+		t.Run(name, func(t *testing.T) {
+			am := newAM(t)
+			broker := basicBroker(t, am)
+			broker.Capabilities.Product = descriptor
+			_, err := broker.Acquire(amRequest())
+			assertCode(t, err, "auth.product_not_configured")
+			if !strings.Contains(err.Error(), "basic") {
+				t.Errorf("the refusal does not name the kind: %v", err)
+			}
+			if am.TokenRequests() != 0 {
+				t.Fatal("the password was spent at a product that accepts no basic login")
+			}
+		})
+	}
+}
+
+func TestABasicContextMintsAtThePathItsModuleDeclares(t *testing.T) {
+	const path = "/auth/v2/token"
+	product := fakeagentmanager.New(t, fakeagentmanager.Options{
+		Username: basicUsername, Password: basicPassword, Now: func() time.Time { return acquiredAt },
+		TokenPath: path,
+	})
+	broker := basicBroker(t, product)
+	broker.Namespace = "intg"
+	broker.Capabilities.Product = basicProduct(path)
+	broker.Selection.Identity.LoginProduct = "intg"
+	broker.Selection.Identity.Products = map[string]contexts.Product{"intg": {Endpoint: product.URL}}
+	grant, err := broker.Acquire(amRequest())
+	if err != nil {
+		t.Fatalf("Acquire returned %v", err)
+	}
+	if !product.Issued(grant.Token) || product.LastPath() != path {
+		t.Fatalf("the token was asked for at %q", product.LastPath())
 	}
 }

@@ -33,7 +33,7 @@ import (
 	"time"
 )
 
-// TokenPath is where the fake serves its token route.
+// TokenPath is where the fake serves its token route unless told otherwise.
 const TokenPath = "/api/v1/auth/token"
 
 // Options describes the fake's account and how it answers.
@@ -54,6 +54,8 @@ type Options struct {
 	Status int
 	// RedirectTo answers every request with a 307 to this URL.
 	RedirectTo string
+	// TokenPath is where the token route is served; empty is TokenPath.
+	TokenPath string
 }
 
 // Server is one running fake.
@@ -72,6 +74,9 @@ type Server struct {
 // New starts a fake, plain http on loopback, closed when the test ends.
 func New(t *testing.T, options Options) *Server {
 	t.Helper()
+	if options.TokenPath == "" {
+		options.TokenPath = TokenPath
+	}
 	if options.Now == nil {
 		options.Now = time.Now
 	}
@@ -112,7 +117,7 @@ func (s *Server) LastPath() string {
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.lastPath = r.URL.Path
-	if r.URL.Path == TokenPath {
+	if r.URL.Path == s.options.TokenPath {
 		s.requests++
 	}
 	s.mu.Unlock()
@@ -120,7 +125,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	case s.options.RedirectTo != "":
 		http.Redirect(w, r, s.options.RedirectTo, http.StatusTemporaryRedirect)
 		return
-	case r.URL.Path != TokenPath || r.Method != http.MethodPost:
+	case r.URL.Path != s.options.TokenPath || r.Method != http.MethodPost:
 		http.NotFound(w, r)
 		return
 	}

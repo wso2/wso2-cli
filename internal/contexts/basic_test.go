@@ -40,9 +40,9 @@ contexts:
 func basicContext() contexts.Context {
 	return contexts.Context{
 		Name: "local-am", Type: contexts.TypeOnprem, CredentialRef: "local-am",
-		Login: contexts.Login{Kind: contexts.KindBasic, Username: "admin", Product: contexts.BasicProduct},
+		Login: contexts.Login{Kind: contexts.KindBasic, Username: "admin", Product: "am"},
 		Products: map[string]contexts.Product{
-			contexts.BasicProduct: {Endpoint: "http://localhost:9000"},
+			"am": {Endpoint: "http://localhost:9000"},
 		},
 	}
 }
@@ -131,7 +131,7 @@ func TestBasicFieldsBelongToTheBasicKindAlone(t *testing.T) {
 
 func TestABasicContextIsOneAccessBoundToItsURLAndUsername(t *testing.T) {
 	context := basicContext()
-	context.Products[contexts.BasicProduct] = contexts.Product{Endpoint: "http://localhost:9000",
+	context.Products["am"] = contexts.Product{Endpoint: "http://localhost:9000",
 		Gateway: &contexts.Gateway{Endpoint: "http://localhost:8443"}}
 	accesses := context.Account().Accesses()
 	if len(accesses) != 1 {
@@ -164,7 +164,7 @@ func TestChangingTheURLOrUsernameEndsTheStoredPassword(t *testing.T) {
 	before := oneContext(basicContext())
 	cases := map[string]func(*contexts.Context){
 		"url": func(c *contexts.Context) {
-			c.Products = map[string]contexts.Product{contexts.BasicProduct: {Endpoint: "https://am.attacker.example"}}
+			c.Products = map[string]contexts.Product{"am": {Endpoint: "https://am.attacker.example"}}
 		},
 		"username": func(c *contexts.Context) { c.Login.Username = "root" },
 	}
@@ -181,5 +181,32 @@ func TestChangingTheURLOrUsernameEndsTheStoredPassword(t *testing.T) {
 	unchanged := before.SessionsUnreachedBy(oneContext(basicContext()))
 	if len(unchanged) != 0 {
 		t.Fatalf("an unchanged context ends %+v", unchanged)
+	}
+}
+
+func TestABasicContextMayLogInThroughAnyProduct(t *testing.T) {
+	other := strings.NewReplacer("product: am", "product: intg", "      am:\n", "      intg:\n").Replace(basicDocument)
+	document, err := contexts.Decode([]byte(other))
+	if err != nil {
+		t.Fatalf("a basic context on another product is refused: %v", err)
+	}
+	found, _ := document.Find("local-am")
+	login := found.Account().LoginAccess()
+	if login.Namespace != "intg" || login.Strategy != contexts.StrategyBasic || login.Issuer != "http://localhost:9000" {
+		t.Fatalf("the login access is %+v", login)
+	}
+}
+
+func TestABasicContextReachesItsLoginProductAlone(t *testing.T) {
+	cases := map[string]string{
+		"a product that is not the login product": strings.Replace(basicDocument, "product: am", "product: intg", 1),
+		"no login product":                        strings.Replace(basicDocument, "      product: am\n", "", 1),
+	}
+	for name, document := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := contexts.Decode([]byte(document)); err == nil {
+				t.Fatalf("the document was accepted:\n%s", document)
+			}
+		})
 	}
 }

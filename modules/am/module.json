@@ -21,6 +21,9 @@
       "grant": "exchange",
       "gateway": {
         "audience": "resource"
+      },
+      "basic": {
+        "tokenPath": "/api/v1/auth/token"
       }
     }
   }

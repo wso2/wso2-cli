@@ -25,7 +25,7 @@ import (
 )
 
 // contextCreateBasicUsage is the way back from every refusal of a --basic line.
-const contextCreateBasicUsage = "Run choreo context create <name> --login-product am --url <url> --basic " +
+const contextCreateBasicUsage = "Run choreo context create <name> --login-product <product> --url <url> --basic " +
 	"--username <user> [--password-variable <VARIABLE>]."
 
 // checkBasicFlags refuses a --basic line that names anything an OAuth login
@@ -56,18 +56,17 @@ func checkBasicFlags(flags contextCreateFlags) error {
 	}
 	if conflicting != "" {
 		return problem.New(problem.CategoryUsage, "shell.conflicting_arguments",
-			fmt.Sprintf("%s describes an OAuth login, and --basic logs in to Agent Manager with a password", conflicting)).
+			fmt.Sprintf("%s describes an OAuth login, and --basic logs in with a password", conflicting)).
 			WithRecovery(contextCreateBasicUsage)
 	}
 	switch {
-	case flags.loginProduct != "" && flags.loginProduct != contexts.BasicProduct:
-		return problem.New(problem.CategoryUsage, "shell.invalid_argument",
-			fmt.Sprintf("--basic logs in to the %s product, and --login-product names %s",
-				contexts.BasicProduct, flags.loginProduct)).
+	case flags.loginProduct == "":
+		return problem.New(problem.CategoryUsage, "shell.missing_required_flag",
+			"--basic needs --login-product with the product the password logs in to").
 			WithRecovery(contextCreateBasicUsage)
 	case flags.url == "":
 		return problem.New(problem.CategoryUsage, "shell.missing_required_flag",
-			"--basic needs --url with Agent Manager's URL").
+			"--basic needs --url with the login product's URL").
 			WithRecovery(contextCreateBasicUsage)
 	case flags.username == "":
 		return problem.New(problem.CategoryUsage, "shell.missing_required_flag",
@@ -76,7 +75,7 @@ func checkBasicFlags(flags contextCreateFlags) error {
 	case !contexts.ValidUsername(flags.username):
 		return problem.New(problem.CategoryUsage, "shell.invalid_argument",
 			"--username is not a user name HTTP Basic can send: it has a colon, a space or a control character").
-			WithRecovery("Pass the Agent Manager user name. The value is not repeated here, in case it holds " +
+			WithRecovery("Pass the product's user name. The value is not repeated here, in case it holds " +
 				"a password.")
 	case flags.passwordVariable != "" && !contexts.ValidVariable(flags.passwordVariable):
 		return problem.New(problem.CategoryUsage, "shell.invalid_argument",
@@ -87,22 +86,34 @@ func checkBasicFlags(flags contextCreateFlags) error {
 	return nil
 }
 
-// contextCreateBasic writes a basic context: Agent Manager at its URL, the
-// user it signs in as, and where the password comes from. It installs
-// nothing and makes no network call.
+// contextCreateBasic writes a basic context: the login product at its URL,
+// the user it signs in as, and where the password comes from. It installs the
+// login product, whose module must accept a basic login, and makes no other
+// network call.
 func (s Shell) contextCreateBasic(mode output.Mode, root, name string, flags contextCreateFlags) error {
+	namespace := flags.loginProduct
 	endpoint, err := productURL("--url", flags.url)
 	if err != nil {
 		return err
 	}
+	installed, err := s.ensureInstalled(namespace, flags.noInstall)
+	if err != nil {
+		return err
+	}
+	if !s.installedDescriptors()(namespace).AcceptsBasic() {
+		return problem.New(problem.CategoryUsage, "shell.invalid_argument",
+			fmt.Sprintf("the installed %s module does not accept a %s login", namespace, contexts.KindBasic)).
+			WithRecovery("Log in to it with the browser or a device code instead: drop --basic, --username " +
+				"and --password-variable.")
+	}
 	created := contexts.Context{
 		Name: name, Type: contexts.TypeOnprem,
 		Login: contexts.Login{Kind: contexts.KindBasic, Username: flags.username,
-			PasswordVariable: flags.passwordVariable, Product: contexts.BasicProduct},
+			PasswordVariable: flags.passwordVariable, Product: namespace},
 		Organization: flags.organization, Project: flags.project,
-		Products: map[string]contexts.Product{contexts.BasicProduct: {Endpoint: endpoint}},
+		Products: map[string]contexts.Product{namespace: {Endpoint: endpoint}},
 	}
-	s.log.Debug("creating a context", "context", name, "login_product", contexts.BasicProduct,
+	s.log.Debug("creating a context", "context", name, "login_product", namespace,
 		"kind", contexts.KindBasic, "username", flags.username, "document", contexts.Path(root))
 	selected := false
 	err = contexts.Update(root, func(document contexts.Document) (contexts.Document, error) {
@@ -124,7 +135,7 @@ func (s Shell) contextCreateBasic(mode output.Mode, root, name string, flags con
 	}
 	report := contextCreated{
 		Context: name, Type: created.Type, Kind: contexts.KindBasic, Username: flags.username,
-		LoginProduct: contexts.BasicProduct, Products: productList(created),
+		LoginProduct: namespace, Products: productList(created), Installed: installed,
 		Organization: created.Organization, Project: created.Project, Selected: selected,
 		PasswordVariable: flags.passwordVariable,
 	}

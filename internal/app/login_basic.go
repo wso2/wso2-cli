@@ -33,9 +33,9 @@ import (
 )
 
 // basicExperimental is said wherever the basic kind is reported, until a
-// released Agent Manager serves its token route.
-const basicExperimental = "The basic login kind is experimental: it relies on an Agent Manager token " +
-	"route no released Agent Manager serves yet."
+// released product serves the token route it relies on.
+const basicExperimental = "The basic login kind is experimental: no released product serves the token " +
+	"route it relies on yet."
 
 // loginBasic asks for a basic context's password, proves it by minting one
 // token, and only then stores it, bound to the url and username it was proved
@@ -45,35 +45,45 @@ func (s Shell) loginBasic(selected contexts.Selection, flags loginFlags) error {
 		return err
 	}
 	name := selected.Context.Name
-	if flags.only != "" && flags.only != contexts.BasicProduct {
+	loginProduct := selected.Identity.LoginProduct
+	if flags.only != "" && flags.only != loginProduct {
 		return problem.New(problem.CategoryUsage, "shell.invalid_argument",
 			fmt.Sprintf("--only %s names a product the %q context does not reach; its %s login reaches %s alone",
-				flags.only, name, contexts.KindBasic, contexts.BasicProduct)).
+				flags.only, name, contexts.KindBasic, loginProduct)).
 			WithRecovery(fmt.Sprintf("Run choreo login --context %s.", name))
+	}
+	descriptor := s.installedDescriptors()(loginProduct)
+	if !descriptor.AcceptsBasic() {
+		return problem.New(problem.CategoryAuthPolicy, "auth.product_not_configured",
+			fmt.Sprintf("the %q context uses the %s login kind, and the %s module that would mint its token "+
+				"is not installed or does not accept one, so no password was asked for", name, contexts.KindBasic,
+				loginProduct)).
+			WithRecovery(fmt.Sprintf("Run choreo product install %s, or install a version of it that declares a "+
+				"basic login, then retry.", loginProduct))
 	}
 	root, err := s.stateRoot()
 	if err != nil {
 		return err
 	}
 	store := session.Store{StateRoot: root}
-	product := selected.Identity.Products[contexts.BasicProduct]
+	product := selected.Identity.Products[loginProduct]
 	binding := session.Password{URL: product.Endpoint, Username: selected.Identity.Auth.Username}
 	ref := selected.Identity.Auth.CredentialRef
 
-	password, err := s.basicPassword(store, ref, binding, name, flags.noInput)
+	password, err := s.basicPassword(store, ref, binding, name, loginProduct, flags.noInput)
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), basicLoginDeadline)
 	defer cancel()
-	s.log.Debug("proving a password at Agent Manager", "context", name, "url", binding.URL,
+	s.log.Debug("proving a password", "context", name, "product", loginProduct, "url", binding.URL,
 		"username", binding.Username)
-	if _, err := auth.MintBasic(ctx, trustedhttp.Client(nil), binding.URL, binding.Username, password,
-		time.Now); err != nil {
+	if _, err := auth.MintBasic(ctx, trustedhttp.Client(nil), auth.BasicTokenURL(binding.URL,
+		descriptor.Basic.TokenPath), binding.Username, password, time.Now); err != nil {
 		if errors.Is(err, auth.ErrBasicRejected) {
 			return problem.New(problem.CategoryAuthPolicy, "auth.credential_unavailable",
-				fmt.Sprintf("Agent Manager did not accept the password for %s, so nothing was stored",
-					binding.Username)).
+				fmt.Sprintf("the %s product did not accept the password for %s, so nothing was stored",
+					loginProduct, binding.Username)).
 				WithRecovery(fmt.Sprintf("Run choreo login --context %s again with the right password.", name))
 		}
 		var denied auth.Denial
@@ -90,7 +100,7 @@ func (s Shell) loginBasic(selected contexts.Selection, flags loginFlags) error {
 		return err
 	}
 	return output.NextStep(s.Streams.Out,
-		"Run choreo "+contexts.BasicProduct+" status"+s.contextFlag(name)+" to see what to run first.")
+		"Run choreo "+loginProduct+" status"+s.contextFlag(name)+" to see what to run first.")
 }
 
 var basicLoginDeadline = 30 * time.Second
@@ -98,7 +108,7 @@ var basicLoginDeadline = 30 * time.Second
 // basicPassword is the password to prove: asked for with a masked prompt
 // naming the user and host, or, where nothing may be asked, the one already
 // stored for this url and username.
-func (s Shell) basicPassword(store session.Store, ref string, binding session.Password, name string,
+func (s Shell) basicPassword(store session.Store, ref string, binding session.Password, name, loginProduct string,
 	noInput bool) (string, error) {
 	if may, reason := s.mayPrompt(noInput); !may {
 		stored, err := store.LoadPassword(ref)
@@ -113,7 +123,7 @@ func (s Shell) basicPassword(store session.Store, ref string, binding session.Pa
 			WithRecovery(fmt.Sprintf("Run choreo login --context %s where it can ask for the password, or "+
 				"create a context that reads it from the environment with choreo context create <name> "+
 				"--login-product %s --url <url> --username <user> --password-variable <VARIABLE>.",
-				name, contexts.BasicProduct))
+				name, loginProduct))
 	}
 	host := binding.URL
 	if parsed, err := url.Parse(binding.URL); err == nil && parsed.Host != "" {
@@ -138,7 +148,7 @@ func (s Shell) reportBasicLogin(selected contexts.Selection, stored session.Pass
 		{"Login", contexts.KindBasic + " (experimental)"},
 		{"Username", stored.Username},
 		{"URL", stored.URL},
-		{"Products", contexts.BasicProduct},
+		{"Products", selected.Identity.LoginProduct},
 		{"Status", "logged in"},
 	})
 	if err != nil {

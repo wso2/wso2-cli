@@ -49,14 +49,12 @@ const (
 	KindClientCredentials = "client-credentials"
 	// KindPAT is a personal access token held in the OS secure store.
 	KindPAT = "pat"
-	// KindBasic is a username and password spent at Agent Manager's own token
-	// route for a token per command. The password is held in the OS secure
-	// store or read from a named environment variable. Experimental.
+	// KindBasic is a username and password spent at the login product's own
+	// token route, which its module declares, for a token per command. The
+	// password is held in the OS secure store or read from a named environment
+	// variable. Experimental.
 	KindBasic = "basic"
 )
-
-// BasicProduct is the one product a basic context reaches.
-const BasicProduct = "am"
 
 // legalKinds are the authentication kinds a v2 document may declare. Which of
 // them this release implements is broker policy; a legal-but-unimplemented
@@ -628,7 +626,7 @@ func (a AccountAuth) validateBasic(identity string) error {
 	if !ValidUsername(a.Username) {
 		return contextProblem("contexts.document_malformed",
 			fmt.Sprintf("the %s does not name a username it can send", identity),
-			"Set login.username to the Agent Manager user name: no colon, spaces or control characters.")
+			"Set login.username to the product's user name: no colon, spaces or control characters.")
 	}
 	switch {
 	case a.CredentialRef != "" && a.PasswordVariable != "":
@@ -661,27 +659,31 @@ func ValidUsername(username string) bool {
 	})
 }
 
-// validateBasic holds a basic account to the one product it reaches: Agent
-// Manager, directly, as its login product. Its record may name a gateway,
-// which receives the minted token and never the password.
+// validateBasic holds a basic account to the one product it reaches: its
+// login product, directly. Its record may name a gateway, which receives the
+// minted token and never the password. Whether the product's module accepts
+// a basic login is the shell's to check where the module is at hand.
 func (i Account) validateBasic() error {
 	if i.Auth.Kind != KindBasic {
 		return nil
 	}
+	if i.LoginProduct == "" {
+		return contextProblem("contexts.document_malformed",
+			fmt.Sprintf("the %s uses the %s login kind and names no login product", i.label(), KindBasic),
+			"Set login.product to the product the password logs in to.")
+	}
 	refusal := func(detail string) error {
 		return contextProblem("contexts.document_malformed",
 			fmt.Sprintf("the %s uses the %s login kind, %s", i.label(), KindBasic, detail),
-			fmt.Sprintf("A %s context reaches only the %s product, at its url. Use another context for "+
-				"any other product.", KindBasic, BasicProduct))
+			fmt.Sprintf("A %s context reaches only its login product, %s, at its url. Use another context "+
+				"for any other product.", KindBasic, i.LoginProduct))
 	}
-	product, recorded := i.Products[BasicProduct]
+	product, recorded := i.Products[i.LoginProduct]
 	switch {
 	case len(i.Products) != 1 || !recorded:
-		return refusal(fmt.Sprintf("which reaches the %s product and nothing else", BasicProduct))
+		return refusal(fmt.Sprintf("which reaches its login product, %s, and nothing else", i.LoginProduct))
 	case !product.Direct():
-		return refusal(fmt.Sprintf("and its %s product is reached directly, through no grant", BasicProduct))
-	case i.LoginProduct != BasicProduct:
-		return refusal(fmt.Sprintf("which logs in through the %s product", BasicProduct))
+		return refusal(fmt.Sprintf("and its %s product is reached directly, through no grant", i.LoginProduct))
 	}
 	// The token route is appended to the url, so a query or fragment would
 	// carry it somewhere other than the path.
@@ -689,7 +691,7 @@ func (i Account) validateBasic() error {
 		strings.HasSuffix(product.Endpoint, "?") || strings.HasSuffix(product.Endpoint, "#")) {
 		return contextProblem("contexts.document_malformed",
 			fmt.Sprintf("the %s uses the %s login kind, and its %s url carries a query or fragment",
-				i.label(), KindBasic, BasicProduct),
+				i.label(), KindBasic, i.LoginProduct),
 			"Give the url as a scheme, host and optional path, with no ? or # part.")
 	}
 	return nil

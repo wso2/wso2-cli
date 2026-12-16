@@ -31,17 +31,20 @@ import (
 	"github.com/wso2/wso2-cli/sdk/problem"
 )
 
-// BasicTokenPath is Agent Manager's token route, below its url: HTTP Basic
-// in, a Bearer JWT for its own API out. No released Agent Manager serves it
-// yet (ADR 0032).
-const BasicTokenPath = "/api/v1/auth/token"
+// BasicTokenURL is where a product at url mints a token from HTTP Basic: its
+// url, path and all, followed by the token path its module declares (ADR
+// 0033). The receipt refuses a token path that could name another host or
+// climb out of the url's path, so the result stays under url.
+func BasicTokenURL(url, tokenPath string) string {
+	return strings.TrimRight(url, "/") + tokenPath
+}
 
-// basicSource mints a token per command at Agent Manager from a basic
+// basicSource mints a token per command at the login product from a basic
 // context's password. The password is read into memory, spent on one
 // request, and never reaches the module, a log or a refusal.
 type basicSource struct {
 	contextName string
-	url         string
+	tokenURL    string
 	username    string
 	password    string
 	// fromVariable names the environment variable the password came from,
@@ -54,25 +57,25 @@ type basicSource struct {
 func (s basicSource) mint(Request, time.Time) (Grant, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), grantDeadline)
 	defer cancel()
-	grant, err := MintBasic(ctx, s.client, s.url, s.username, s.password, s.clock)
+	grant, err := MintBasic(ctx, s.client, s.tokenURL, s.username, s.password, s.clock)
 	if errors.Is(err, ErrBasicRejected) {
 		return Grant{}, basicRejected(s.contextName, s.fromVariable)
 	}
 	return grant, err
 }
 
-// ErrBasicRejected is Agent Manager's 401: the username or password is wrong.
-var ErrBasicRejected = errors.New("auth: Agent Manager rejected the username or password")
+// ErrBasicRejected is the product's 401: the username or password is wrong.
+var ErrBasicRejected = errors.New("auth: the product rejected the username or password")
 
-// MintBasic asks Agent Manager at url for a token as username, and returns it
+// MintBasic asks the product at tokenURL for a token as username, and returns it
 // once it is proved a Bearer token that has not expired by the time it
 // arrived. A 401 is ErrBasicRejected for the caller to word; every other
 // failure is a refusal of its own. choreo login calls it to prove a password
 // before storing it.
-func MintBasic(ctx context.Context, client *http.Client, url, username, password string,
+func MintBasic(ctx context.Context, client *http.Client, tokenURL, username, password string,
 	clock func() time.Time) (Grant, error) {
 	now := clock()
-	post, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(url, "/")+BasicTokenPath, nil)
+	post, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, nil)
 	if err != nil {
 		return Grant{}, basicUnreachable()
 	}
@@ -134,37 +137,45 @@ func MintBasic(ctx context.Context, client *http.Client, url, username, password
 
 // basicSource reads a basic context's password and returns the source that
 // spends it. A stored password is spent only where it was proved: at the url
-// and as the username the context names now.
+// and as the username the context names now. Nothing is spent at a product
+// whose module does not declare a token path for a basic login.
 func (b *Broker) basicSource(request Request) (source, error) {
 	name := b.Selection.Context.Name
-	if b.Namespace != contexts.BasicProduct {
+	loginProduct := b.Selection.Identity.LoginProduct
+	if b.Namespace != loginProduct {
 		return nil, denial("auth.product_not_configured",
-			fmt.Sprintf("the %q context uses the %s login kind, which reaches only the %s product, and the %q "+
-				"module asked for access", name, contexts.KindBasic, contexts.BasicProduct, b.namespace()),
+			fmt.Sprintf("the %q context uses the %s login kind, which reaches only its login product, %s, "+
+				"and the %q module asked for access", name, contexts.KindBasic, loginProduct, b.namespace()),
 			"Select a context that reaches this product.")
 	}
-	product, recorded := b.Selection.Identity.Products[contexts.BasicProduct]
+	product, recorded := b.Selection.Identity.Products[loginProduct]
 	switch {
 	case !recorded:
 		return nil, denial("auth.product_not_configured",
-			fmt.Sprintf("the %q context does not configure the %q product", name, contexts.BasicProduct),
+			fmt.Sprintf("the %q context does not configure the %q product", name, loginProduct),
 			"Select a context that reaches it.")
+	case !b.Capabilities.Product.AcceptsBasic():
+		return nil, denial("auth.product_not_configured",
+			fmt.Sprintf("the %q context uses the %s login kind, and the installed %s module does not accept "+
+				"one", name, contexts.KindBasic, loginProduct),
+			fmt.Sprintf("Install a version of %s that declares a basic login, or log in to it with a context "+
+				"of another kind.", loginProduct))
 	case request.Record == contexts.APIRecord:
 		return nil, denial("auth.invocation_unavailable",
 			fmt.Sprintf("the %q context cannot obtain access to an API: its %s login kind reaches the %s "+
-				"product alone", name, contexts.KindBasic, contexts.BasicProduct),
+				"product alone", name, contexts.KindBasic, loginProduct),
 			"Select a context that signs in interactively and reaches the product by the exchange grant.")
 	case request.Record == contexts.GatewayRecord && product.Gateway == nil:
 		return nil, denial("auth.product_not_configured",
-			fmt.Sprintf("the %q context records no gateway for its %q product", name, contexts.BasicProduct),
+			fmt.Sprintf("the %q context records no gateway for its %q product", name, loginProduct),
 			fmt.Sprintf("Run choreo context product add %s --url <url> --gateway <gateway-url> --replace "+
-				"--context %s, then retry the command.", contexts.BasicProduct, name))
+				"--context %s, then retry the command.", loginProduct, name))
 	}
 	auth := b.Selection.Identity.Auth
-	resolved := basicSource{contextName: name, url: product.Endpoint, username: auth.Username, client: b.httpClient(),
-		clock: b.now}
+	resolved := basicSource{contextName: name, username: auth.Username, client: b.httpClient(), clock: b.now,
+		tokenURL: BasicTokenURL(product.Endpoint, b.Capabilities.Product.Basic.TokenPath)}
 	if auth.PasswordVariable != "" {
-		password, err := b.namedSecret(auth.PasswordVariable, "the Agent Manager password")
+		password, err := b.namedSecret(auth.PasswordVariable, "the "+loginProduct+" password")
 		if err != nil {
 			return nil, err
 		}
@@ -175,27 +186,27 @@ func (b *Broker) basicSource(request Request) (source, error) {
 	if err != nil {
 		var reported problem.Problem
 		if errors.As(err, &reported) && reported.Code == "auth.login_required" {
-			return nil, basicLoginRequired(name)
+			return nil, basicLoginRequired(name, loginProduct)
 		}
 		return nil, err
 	}
 	if !stored.BoundTo(product.Endpoint, auth.Username) {
-		return nil, basicLoginRequired(name)
+		return nil, basicLoginRequired(name, loginProduct)
 	}
 	resolved.password = stored.Password
 	return resolved, nil
 }
 
-func basicLoginRequired(contextName string) Denial {
+func basicLoginRequired(contextName, loginProduct string) Denial {
 	return denial("auth.login_required",
 		fmt.Sprintf("no password is stored for the %q context at its url and username", contextName),
 		fmt.Sprintf("Run choreo login --context %s to store one, or create a context that reads it from the "+
 			"environment with choreo context create <name> --login-product %s --url <url> --username <user> "+
-			"--password-variable <VARIABLE>.", contextName, contexts.BasicProduct))
+			"--password-variable <VARIABLE>.", contextName, loginProduct))
 }
 
 func basicRejected(contextName, fromVariable string) Denial {
-	message := fmt.Sprintf("Agent Manager did not accept the username and password of the %q context", contextName)
+	message := fmt.Sprintf("the product did not accept the username and password of the %q context", contextName)
 	if fromVariable == "" {
 		return denial("auth.credential_unavailable", message,
 			fmt.Sprintf("Run choreo login --context %s with the current password.", contextName))
@@ -207,13 +218,13 @@ func basicRejected(contextName, fromVariable string) Denial {
 }
 
 func basicUnusable(what string) Denial {
-	return denial("auth.discovery_failed", "Agent Manager "+what,
-		"Check that the context's url is an Agent Manager that serves "+BasicTokenPath+
-			" (the basic login kind is experimental), then retry.")
+	return denial("auth.discovery_failed", "the product "+what,
+		"Check that the context's url is the product's, and that it serves the token route its module "+
+			"declares (the basic login kind is experimental), then retry.")
 }
 
 func basicUnreachable() Denial {
 	return categorizedDenial(problem.CategoryUnreachable, "auth.discovery_failed",
-		"the shell could not reach Agent Manager to obtain access for this command",
+		"the shell could not reach the product to obtain access for this command",
 		"Check that this machine can reach the context's url, then retry.")
 }
