@@ -21,6 +21,8 @@ import (
 	"io"
 	"strconv"
 	"strings"
+
+	"golang.org/x/term"
 )
 
 // linePrompter asks with numbered, line-oriented prompts.
@@ -117,6 +119,58 @@ func (p linePrompter) Confirm(title string, fallback bool) (bool, error) {
 	return Affirmative(answer), nil
 }
 
+// Password reads from the terminal with echo off when in is one, as for a
+// screen reader; scripted input is read as a line.
+func (p linePrompter) Password(title string) (string, error) {
+	if _, err := fmt.Fprint(p.out, title+": "); err != nil {
+		return "", err
+	}
+	var answer string
+	if file, ok := p.in.(interface{ Fd() uintptr }); ok && term.IsTerminal(int(file.Fd())) {
+		typed, err := term.ReadPassword(int(file.Fd()))
+		if _, printErr := fmt.Fprintln(p.out); printErr != nil && err == nil {
+			err = printErr
+		}
+		if err != nil {
+			return "", err
+		}
+		answer = string(typed)
+	} else {
+		line, _, err := p.readRawLine()
+		if err != nil {
+			return "", err
+		}
+		answer = line
+	}
+	if answer == "" {
+		return "", ErrNoAnswer
+	}
+	return answer, nil
+}
+
+// readRawLine is readLine without the trimming: a password's own spaces are
+// part of it. Only the line ending goes.
+func (p linePrompter) readRawLine() (string, bool, error) {
+	var line []byte
+	var single [1]byte
+	for {
+		n, err := p.in.Read(single[:])
+		if n == 1 {
+			if single[0] == '\n' {
+				return strings.TrimSuffix(string(line), "\r"), true, nil
+			}
+			line = append(line, single[0])
+			continue
+		}
+		if err == io.EOF {
+			return strings.TrimSuffix(string(line), "\r"), len(line) > 0, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
+	}
+}
+
 // readLine reads one line, trimmed, and reports false at end of input with
 // nothing read.
 //
@@ -125,24 +179,8 @@ func (p linePrompter) Confirm(title string, fallback bool) (bool, error) {
 // answers to the later ones would be swallowed by the first question's
 // buffer and lost when it is dropped.
 func (p linePrompter) readLine() (string, bool, error) {
-	var line []byte
-	var single [1]byte
-	for {
-		n, err := p.in.Read(single[:])
-		if n == 1 {
-			if single[0] == '\n' {
-				return strings.TrimSpace(string(line)), true, nil
-			}
-			line = append(line, single[0])
-			continue
-		}
-		if err == io.EOF {
-			return strings.TrimSpace(string(line)), len(line) > 0, nil
-		}
-		if err != nil {
-			return "", false, err
-		}
-	}
+	line, ok, err := p.readRawLine()
+	return strings.TrimSpace(line), ok, err
 }
 
 // check runs validate on answer, treating a nil validate as accepting

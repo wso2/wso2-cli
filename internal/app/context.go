@@ -618,8 +618,16 @@ func renderProductRecords(w io.Writer, configured []contexts.Context) error {
 // credentialSource names where a context's credential comes from — never the
 // credential itself, which a context has nowhere to hold. A browser context
 // names the secure-store entry its session lives under; a client-credentials
-// context names the environment variable its secret is read from at use.
+// context names the environment variable its secret is read from at use; a
+// basic context names its user and where its password is held.
 func credentialSource(context contexts.Context) string {
+	if context.Login.Kind == contexts.KindBasic {
+		source := "secure store: " + context.CredentialRef
+		if context.Login.PasswordVariable != "" {
+			source = "env: " + context.Login.PasswordVariable
+		}
+		return fmt.Sprintf("password of %s (experimental), %s", context.Login.Username, source)
+	}
 	switch {
 	case context.CredentialRef != "":
 		return "secure store: " + context.CredentialRef

@@ -104,3 +104,23 @@ func TestAModuleNeverSeesTheShellsOwnCredentialVariables(t *testing.T) {
 		t.Errorf("the module's own variable was withheld: %q", environment)
 	}
 }
+
+func TestAWithheldVariableIsWithheldEvenUnderAnOperatingSystemName(t *testing.T) {
+	t.Setenv(CAFileEnvVar, "the-shells-secret")
+	if slices.Contains(SanitizedEnvironment("am", CAFileEnvVar), CAFileEnvVar+"=the-shells-secret") {
+		t.Error("a withheld variable reached the module through the operating system minimum")
+	}
+}
+
+func TestAWithheldNameMatchesWhateverItsCaseOnWindowsAlone(t *testing.T) {
+	withheld := []string{"CHOREO_AM_PASSWORD"}
+	if !withheldName(withheld, "CHOREO_AM_password", "windows") {
+		t.Error("a differently cased spelling reached the module on Windows")
+	}
+	if withheldName(withheld, "CHOREO_AM_password", "linux") {
+		t.Error("a distinct variable was withheld on a case-sensitive platform")
+	}
+	if !withheldName(withheld, "CHOREO_AM_PASSWORD", "linux") {
+		t.Error("the exact name was not withheld")
+	}
+}

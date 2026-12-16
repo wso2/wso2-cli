@@ -52,6 +52,9 @@ func contextCreateLine(name string, flags contextCreateFlags) string {
 		words = append(words, "--scopes", shellWord(strings.Join(flags.scopes, ",")))
 	}
 	words = appendFlag(words, "--client-secret-variable", flags.clientSecretVariable)
+	words = appendSwitch(words, "--basic", flags.basic && flags.passwordVariable == "")
+	words = appendFlag(words, "--username", flags.username)
+	words = appendFlag(words, "--password-variable", flags.passwordVariable)
 	words = appendFlag(words, "--organization", flags.organization)
 	words = appendFlag(words, "--project", flags.project)
 	words = appendSwitch(words, "--device", flags.device)

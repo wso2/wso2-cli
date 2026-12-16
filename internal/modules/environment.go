@@ -46,15 +46,30 @@ import (
 // identity, and a module must never see the credential the shell mints its
 // access from, so those are withheld whatever their name.
 func SanitizedEnvironment(namespace string, withheld ...string) []string {
-	environment := DeclarationEnvironment()
+	environment := slices.DeleteFunc(DeclarationEnvironment(), func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		return withheldName(withheld, name, runtime.GOOS)
+	})
 	prefix := NamespaceEnvPrefix(namespace)
 	for _, entry := range os.Environ() {
 		name, value, _ := strings.Cut(entry, "=")
-		if strings.HasPrefix(name, prefix) && value != "" && !slices.Contains(withheld, name) {
+		if strings.HasPrefix(name, prefix) && value != "" && !withheldName(withheld, name, runtime.GOOS) {
 			environment = append(environment, entry)
 		}
 	}
 	return environment
+}
+
+// withheldName reports whether name is one of the withheld variables. Windows
+// matches environment names whatever their case, so a differently cased
+// spelling there is the same variable the shell read.
+func withheldName(withheld []string, name, goos string) bool {
+	return slices.ContainsFunc(withheld, func(variable string) bool {
+		if goos == "windows" {
+			return strings.EqualFold(variable, name)
+		}
+		return variable == name
+	})
 }
 
 // DeclarationEnvironment builds the environment a module is asked what commands

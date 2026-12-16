@@ -224,6 +224,14 @@ func (s Shell) productNextStep(namespace string, root commandtree.Command,
 	if err != nil {
 		return ready, example
 	}
+	if selected.Identity.Auth.Kind == contexts.KindBasic {
+		report := whoamiReport{}
+		if basicWhoami(session.Store{StateRoot: stateRoot}, selected, &report) == nil &&
+			report.Session == whoamiSessionNone {
+			return "Run choreo login to log in to the " + selected.Context.Name + " context.", ""
+		}
+		return ready, example
+	}
 	stored, err := (session.Store{StateRoot: stateRoot}).Load(selected.Identity.Auth.CredentialRef)
 	switch {
 	case err != nil && isNoSession(err):

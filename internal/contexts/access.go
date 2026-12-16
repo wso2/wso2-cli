@@ -41,6 +41,11 @@ const (
 	StrategyExchanged = "exchanged"
 	// StrategyInline: no session; a client-credentials grant per command.
 	StrategyInline = "inline"
+	// StrategyBasic: a basic login's token, minted per command at Agent
+	// Manager from the password. What is stored, when anything is, is the
+	// password, bound to the URL (Issuer) and username (ClientID) it is
+	// spent at and as.
+	StrategyBasic = "basic"
 )
 
 // ProductAccess is how one product under an identity is reached. Everything
@@ -87,6 +92,10 @@ func (i Account) atLoginIssuer(access ProductAccess) ProductAccess {
 }
 
 func (i Account) loginAccess() ProductAccess {
+	if i.Auth.Kind == KindBasic {
+		access, _ := i.basicAccess(i.LoginProduct)
+		return access
+	}
 	access := ProductAccess{
 		Strategy: StrategyDirect, Issuer: i.Auth.Issuer,
 		ClientID: i.Auth.ClientID, SessionRef: i.Auth.CredentialRef,
@@ -131,6 +140,9 @@ func (i Account) access(namespace string) (ProductAccess, bool) {
 	}
 	if i.Auth.Kind == KindClientCredentials {
 		return i.inlineAccess(namespace, product), true
+	}
+	if i.Auth.Kind == KindBasic {
+		return i.basicAccess(namespace)
 	}
 	login := i.loginAccess()
 	access := ProductAccess{
@@ -187,6 +199,11 @@ func (i Account) gatewayAccess(namespace string) (ProductAccess, bool) {
 	product, recorded := i.Products[namespace]
 	if !recorded || product.Gateway == nil {
 		return ProductAccess{}, false
+	}
+	if i.Auth.Kind == KindBasic {
+		access, _ := i.basicAccess(namespace)
+		access.Namespace = GatewayKey(namespace)
+		return access, true
 	}
 	gateway := product.Gateway
 	key := GatewayKey(namespace)
@@ -254,6 +271,17 @@ func (i Account) inlineAccess(namespace string, product Product) ProductAccess {
 	return access
 }
 
+// basicAccess is a basic account's plan for its product, or its gateway,
+// which is handed the same token: the password, spent at the product's url as
+// the username, under the context's secure-store reference.
+func (i Account) basicAccess(namespace string) (ProductAccess, bool) {
+	product, recorded := i.Products[namespace]
+	return ProductAccess{
+		Namespace: namespace, Strategy: StrategyBasic, Issuer: product.Endpoint,
+		ClientID: i.Auth.Username, SessionRef: i.Auth.CredentialRef, Audience: product.Audience,
+	}, recorded
+}
+
 // Accesses is every authorization the identity needs, the login one first
 // and then one per further session, in namespace order, a product's gateway
 // record right after the product's own, and a Choreo Cloud context's platform
@@ -266,6 +294,9 @@ func (i Account) Accesses() []ProductAccess {
 			all = append(all, access)
 		}
 		return all
+	}
+	if i.Auth.Kind == KindBasic {
+		return []ProductAccess{i.LoginAccess()}
 	}
 	all := []ProductAccess{i.LoginAccess()}
 	for _, key := range i.RecordKeys() {

@@ -211,9 +211,10 @@ func TestAContextRecordsNoCredentialValue(t *testing.T) {
 	// derived from it, product names which product the login is run for, and
 	// issuerId the identifier the provider names, productSessions how products
 	// get their sessions. All are names of behaviour, not locations of secrets.
+	// username is who a basic login signs in as, and passwordVariable a name.
 	allowedLogin := []string{
 		"kind", "issuer", "issuerId", "clientId", "tenant", "provider", "narrowing", "clientSecretVariable",
-		"productSessions", "product",
+		"username", "passwordVariable", "productSessions", "product",
 	}
 	// grant says where a product's access is derived and which public client
 	// asks for it: an issuer, a client identifier and scope names, no secret.

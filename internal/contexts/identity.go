@@ -49,6 +49,11 @@ const (
 	KindClientCredentials = "client-credentials"
 	// KindPAT is a personal access token held in the OS secure store.
 	KindPAT = "pat"
+	// KindBasic is a username and password spent at the login product's own
+	// token route, which its module declares, for a token per command. The
+	// password is held in the OS secure store or read from a named environment
+	// variable. Experimental.
+	KindBasic = "basic"
 )
 
 // legalKinds are the authentication kinds a v2 document may declare. Which of
@@ -56,7 +61,7 @@ const (
 // kind stays readable and is refused when a command needs access.
 var legalKinds = map[string]bool{
 	KindOAuthBrowser: true, KindOAuthDevice: true,
-	KindClientCredentials: true, KindPAT: true,
+	KindClientCredentials: true, KindPAT: true, KindBasic: true,
 }
 
 // How a product with a session of its own at the login issuer gets it.
@@ -410,6 +415,9 @@ func (i Account) validate() error {
 	if err := i.Auth.validate(i.label()); err != nil {
 		return err
 	}
+	if err := i.validateBasic(); err != nil {
+		return err
+	}
 	if err := i.validateDerivation(); err != nil {
 		return err
 	}
@@ -534,6 +542,10 @@ func (a AccountAuth) validate(identity string) error {
 	if !legalKinds[a.Kind] {
 		return malformed(fmt.Sprintf("declares an authentication kind for the %s that this shell does not read", identity))
 	}
+	if a.Kind != KindBasic && (a.Username != "" || a.PasswordVariable != "") {
+		return malformed(fmt.Sprintf("declares a username or password source on the %s, whose kind is not %s",
+			identity, KindBasic))
+	}
 	if a.ProductSessions != "" && a.Kind != KindOAuthBrowser && a.Kind != KindOAuthDevice {
 		return malformed(fmt.Sprintf("declares product sessions on the %s, whose kind holds no session", identity))
 	}
@@ -564,6 +576,10 @@ func (a AccountAuth) validate(identity string) error {
 		if a.CredentialRef != "" {
 			return malformed(fmt.Sprintf("declares a secure-store reference on the non-interactive %s", identity))
 		}
+	case KindBasic:
+		if err := a.validateBasic(identity); err != nil {
+			return err
+		}
 	case KindPAT:
 		if a.CredentialRef == "" || !refPattern.MatchString(a.CredentialRef) {
 			return contextProblem("contexts.document_malformed",
@@ -592,6 +608,93 @@ func (a AccountAuth) validate(identity string) error {
 		}
 	}
 	return a.validateIssuerID(identity)
+}
+
+// validateBasic refuses a basic login that is incomplete or names anything
+// an OAuth kind would: it logs in through no issuer and no client, and its
+// password is named by exactly one source. The username is not echoed, since
+// a password may have been typed there by mistake.
+func (a AccountAuth) validateBasic(identity string) error {
+	if a.Issuer != "" || a.ClientID != "" || a.Provider != "" || a.Narrowing != "" {
+		return malformed(fmt.Sprintf("declares an issuer, client or provider on the %s, whose %s kind "+
+			"logs in through none", identity, KindBasic))
+	}
+	if a.ClientSecretVariable != "" {
+		return malformed(fmt.Sprintf("declares a client secret source on the %s, whose %s kind has none",
+			identity, KindBasic))
+	}
+	if !ValidUsername(a.Username) {
+		return contextProblem("contexts.document_malformed",
+			fmt.Sprintf("the %s does not name a username it can send", identity),
+			"Set login.username to the product's user name: no colon, spaces or control characters.")
+	}
+	switch {
+	case a.CredentialRef != "" && a.PasswordVariable != "":
+		return contextProblem("contexts.document_malformed",
+			fmt.Sprintf("the %s names both a secure-store reference and an environment variable as its "+
+				"password source", identity),
+			"Keep credentialRef to read the password choreo login stores, or login.passwordVariable to read "+
+				"it from the environment, not both.")
+	case a.PasswordVariable != "":
+		if !variablePattern.MatchString(a.PasswordVariable) {
+			return contextProblem("contexts.document_malformed",
+				fmt.Sprintf("the %s does not name an environment variable as its password source", identity),
+				"Name the environment variable holding the password, not the password itself.")
+		}
+	case a.CredentialRef == "" || !refPattern.MatchString(a.CredentialRef):
+		return contextProblem("contexts.document_malformed",
+			fmt.Sprintf("the %s does not name a password source", identity),
+			"Name the secure-store entry choreo login stores the password under, or set "+
+				"login.passwordVariable to the environment variable holding it.")
+	}
+	return nil
+}
+
+// ValidUsername reports whether username is one HTTP Basic can carry: RFC
+// 7617 has no way to send a colon in it, and whitespace or a control
+// character is a paste gone wrong rather than a name.
+func ValidUsername(username string) bool {
+	return username != "" && !strings.ContainsFunc(username, func(r rune) bool {
+		return r == ':' || unicode.IsSpace(r) || unicode.IsControl(r)
+	})
+}
+
+// validateBasic holds a basic account to the one product it reaches: its
+// login product, directly. Its record may name a gateway, which receives the
+// minted token and never the password. Whether the product's module accepts
+// a basic login is the shell's to check where the module is at hand.
+func (i Account) validateBasic() error {
+	if i.Auth.Kind != KindBasic {
+		return nil
+	}
+	if i.LoginProduct == "" {
+		return contextProblem("contexts.document_malformed",
+			fmt.Sprintf("the %s uses the %s login kind and names no login product", i.label(), KindBasic),
+			"Set login.product to the product the password logs in to.")
+	}
+	refusal := func(detail string) error {
+		return contextProblem("contexts.document_malformed",
+			fmt.Sprintf("the %s uses the %s login kind, %s", i.label(), KindBasic, detail),
+			fmt.Sprintf("A %s context reaches only its login product, %s, at its url. Use another context "+
+				"for any other product.", KindBasic, i.LoginProduct))
+	}
+	product, recorded := i.Products[i.LoginProduct]
+	switch {
+	case len(i.Products) != 1 || !recorded:
+		return refusal(fmt.Sprintf("which reaches its login product, %s, and nothing else", i.LoginProduct))
+	case !product.Direct():
+		return refusal(fmt.Sprintf("and its %s product is reached directly, through no grant", i.LoginProduct))
+	}
+	// The token route is appended to the url, so a query or fragment would
+	// carry it somewhere other than the path.
+	if parsed, err := url.Parse(product.Endpoint); err == nil && (parsed.RawQuery != "" || parsed.Fragment != "" ||
+		strings.HasSuffix(product.Endpoint, "?") || strings.HasSuffix(product.Endpoint, "#")) {
+		return contextProblem("contexts.document_malformed",
+			fmt.Sprintf("the %s uses the %s login kind, and its %s url carries a query or fragment",
+				i.label(), KindBasic, i.LoginProduct),
+			"Give the url as a scheme, host and optional path, with no ? or # part.")
+	}
+	return nil
 }
 
 // validateIssuerID refuses an issuer identifier the shell would not hold a

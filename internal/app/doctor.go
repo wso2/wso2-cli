@@ -296,6 +296,30 @@ func (s Shell) doctor(command *cobra.Command, online bool) error {
 			// not-applicable rather than a pass or a fail.
 			findings = append(findings, notApplicableFinding(checkSession,
 				"the selected context acquires access inline and holds no session"))
+		case contexts.KindBasic:
+			if selected.Identity.Auth.PasswordVariable != "" {
+				findings = append(findings, notApplicableFinding(checkSession,
+					"the selected context reads its password from the environment and stores nothing"))
+				break
+			}
+			report := whoamiReport{}
+			if err := basicWhoami(store, *selected, &report); err != nil {
+				typed := doctorProblem(err)
+				failures[checkSession] = typed
+				findings = append(findings, failFinding(checkSession, typed))
+				break
+			}
+			if report.Session != whoamiSessionPresent {
+				typed := problem.New(problem.CategoryAuthPolicy, "auth.login_required",
+					fmt.Sprintf("the %q context is not logged in: no password is stored for its url and username",
+						selected.Context.Name)).
+					WithRecovery(report.Recovery)
+				failures[checkSession] = typed
+				findings = append(findings, failFinding(checkSession, typed))
+				break
+			}
+			findings = append(findings, passFinding(checkSession,
+				"a password is stored for the selected context's url and username"))
 		default:
 			var missing []string
 			for _, access := range selected.Identity.Accesses() {
@@ -444,6 +468,10 @@ func issuerCheck(selected *contexts.Selection) (doctorFinding, *problem.Problem)
 	if selected == nil {
 		return notApplicableFinding(checkIssuer,
 			"no context is selected, so there is no issuer to reach"), nil
+	}
+	if selected.Identity.Auth.Kind == contexts.KindBasic {
+		return notApplicableFinding(checkIssuer,
+			"the selected context logs in to its product with a password, through no issuer"), nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), onlineProbeTimeout)
 	defer cancel()

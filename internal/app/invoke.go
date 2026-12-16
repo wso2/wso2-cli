@@ -420,11 +420,12 @@ func unknownOutputMode(namespace, value string) problem.Problem {
 }
 
 // credentialVariables names every environment variable the identity reads a
-// credential from: its own client secret, and each product's client id and
-// secret. Names only, never values.
+// credential from: its own client secret or password, and each product's
+// client id and secret. Names only, never values.
 func credentialVariables(identity contexts.Account) []string {
 	var names []string
-	for _, name := range []string{identity.Auth.ClientSecretVariable, identity.Auth.CredentialVariable} {
+	for _, name := range []string{identity.Auth.ClientSecretVariable, identity.Auth.CredentialVariable,
+		identity.Auth.PasswordVariable} {
 		if name != "" {
 			names = append(names, name)
 		}

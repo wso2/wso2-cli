@@ -182,6 +182,13 @@ type Login struct {
 	// ClientSecretVariable names the environment variable holding the client
 	// secret for the client-credentials kind. It is a name, never a value.
 	ClientSecretVariable string `json:"clientSecretVariable,omitempty"`
+	// Username is the user a basic login signs in as. It is a name, never
+	// a credential.
+	Username string `json:"username,omitempty"`
+	// PasswordVariable names the environment variable holding a basic
+	// login's password, in place of the secure-store entry choreo login
+	// writes. It is a name, never a value.
+	PasswordVariable string `json:"passwordVariable,omitempty"`
 	// ProductSessions says how a product with a session of its own at the
 	// login issuer gets it once the login session stands:
 	// ProductSessionsExchange (the default when empty) or
@@ -237,6 +244,10 @@ type AccountAuth struct {
 	// IssuerID is the login block's issuerId. Schema version 3 has no such
 	// member, so it is never decoded from or encoded into one.
 	IssuerID string `json:"-"`
+	// Username and PasswordVariable are a basic login's. Schema version 3
+	// has no such members.
+	Username         string `json:"-"`
+	PasswordVariable string `json:"-"`
 	// ProductSessions is the login block's productSessions. Schema version 3
 	// has no such member.
 	ProductSessions string `json:"-"`
@@ -260,6 +271,8 @@ func (c Context) Account() Account {
 			Narrowing:            c.Login.Narrowing,
 			IssuerID:             c.Login.IssuerID,
 			ProductSessions:      c.Login.ProductSessions,
+			Username:             c.Login.Username,
+			PasswordVariable:     c.Login.PasswordVariable,
 			CredentialVariable:   c.credentialVariable,
 		},
 		Products:     c.Products,
@@ -281,6 +294,7 @@ func FromAccount(name string, account Account) Context {
 			Tenant: account.Auth.Tenant, Provider: account.Auth.Provider, Narrowing: account.Auth.Narrowing,
 			ClientSecretVariable: account.Auth.ClientSecretVariable, Product: account.LoginProduct,
 			IssuerID: account.Auth.IssuerID, ProductSessions: account.Auth.ProductSessions,
+			Username: account.Auth.Username, PasswordVariable: account.Auth.PasswordVariable,
 		},
 		Products: account.Products,
 	}
