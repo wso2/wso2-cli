@@ -57,7 +57,7 @@ choreo context product add am --url <agent management API URL> --gateway <observ
 
 | Command | Does |
 | --- | --- |
-| `choreo am status` | Reads one project to prove the API answers and accepts this context's access, and reports the endpoint, organization, context project and observer; its next step names `choreo project use` when the context selects no project, and `choreo am agent list` when it does. Without a recorded product it answers from the context alone and says how to record one. |
+| `choreo am status` | Reads one project to prove the API answers and accepts this context's access, and reports the endpoint, organization, context project and observer, then probes the observer and reports whether it answers; when it does not, its next step says how to record the right one, and otherwise it names `choreo project use` when the context selects no project, and `choreo am agent list` when it does. Without a recorded product it answers from the context alone and says how to record one. |
 | `choreo am gateway list` | Lists the organization's gateways with their type (`EGRESS`, `INGRESS` or `BOTH`), the environments each serves, and their status. |
 | `choreo am gateway show <gateway>` | Shows one gateway, by name or id. |
 | `choreo am llm-provider list` | Lists the organization's LLM providers, each with where it is deployed: every gateway's current deployment, as `<environment>: <gateway> <STATUS>`. |
