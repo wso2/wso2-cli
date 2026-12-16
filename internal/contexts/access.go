@@ -22,7 +22,7 @@ import (
 )
 
 // The strategies by which a product's access is obtained. They are what
-// wso2 whoami reports and what a session records about itself.
+// choreo whoami reports and what a session records about itself.
 const (
 	// StrategyDirect: the login session itself covers the product.
 	StrategyDirect = "direct"
@@ -91,7 +91,7 @@ func (p Product) IsRemoteExchange() bool {
 	return p.Grant != nil && p.Grant.Kind == GrantExchange && p.Audience == RemoteConnectAudience
 }
 
-// LoginAccess is the authorization wso2 login runs first: the pinned login
+// LoginAccess is the authorization choreo login runs first: the pinned login
 // product, else the first direct product by namespace, else a bare session
 // when the identity records no direct product.
 //
@@ -299,7 +299,7 @@ func (i Account) inlineAccess(namespace string, product Product) ProductAccess {
 
 // Accesses is every authorization the identity needs, the login one first
 // and then one per further session, in namespace order, a product's gateway
-// record right after the product's own, and a WSO2 Cloud context's platform
+// record right after the product's own, and a Choreo Cloud context's platform
 // access last. A client-credentials identity lists every record, each inline.
 func (i Account) Accesses() []ProductAccess {
 	if i.Auth.Kind == KindClientCredentials {

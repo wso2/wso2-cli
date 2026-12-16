@@ -38,11 +38,11 @@ import (
 )
 
 const (
-	remoteConnectUsage = "Run wso2 remote connect <workload.yaml> --env <environment> [--print-env] [--no-secrets | --show-secrets]."
-	remoteRecovery     = "Run wso2 remote connect <workload.yaml> --env <environment> to tunnel a workload's dependencies to this machine."
+	remoteConnectUsage = "Run choreo remote connect <workload.yaml> --env <environment> [--print-env] [--no-secrets | --show-secrets]."
+	remoteRecovery     = "Run choreo remote connect <workload.yaml> --env <environment> to tunnel a workload's dependencies to this machine."
 )
 
-// remoteCommand builds the wso2 remote tree. It is a verification client for
+// remoteCommand builds the choreo remote tree. It is a verification client for
 // remote connect, not a product module: a module cannot hold a terminal, an
 // open tunnel or a renewing token.
 func (s Shell) remoteCommand() *cobra.Command {
@@ -56,7 +56,7 @@ func (s Shell) remoteCommand() *cobra.Command {
 				return helpForBareFamily(command)
 			}
 			return problem.New(problem.CategoryUsage, "shell.unknown_command",
-				fmt.Sprintf("%q is not a wso2 remote subcommand", args[0])).
+				fmt.Sprintf("%q is not a choreo remote subcommand", args[0])).
 				WithRecovery(remoteRecovery)
 		},
 	}
@@ -75,7 +75,7 @@ func (s Shell) remoteConnectCommand() *cobra.Command {
 			"The project and component come from the file's spec.owner and the organization from your login.\n\n" +
 			"The context needs a remote product: an exchanged product at the audience " + contexts.RemoteConnectAudience +
 			" whose url is the broker's base URL. " +
-			"Run wso2 login again after adding it: the login then asks for the scopes the broker checks (" +
+			"Run choreo login again after adding it: the login then asks for the scopes the broker checks (" +
 			strings.Join(contexts.RemoteConnectScopes(), ", ") + ").",
 		Args: exactlyOneArgument("one workload file", remoteConnectUsage, remoteConnectUsage),
 		RunE: func(command *cobra.Command, args []string) error {
@@ -175,8 +175,8 @@ func remoteProduct(selected contexts.Selection) (contexts.Product, error) {
 func remoteProductRefusal(selected contexts.Selection, what string) error {
 	return problem.New(problem.CategoryUsage, "remote.product_not_configured",
 		fmt.Sprintf("the %q context %s", selected.Context.Name, what)).
-		WithRecovery(fmt.Sprintf("Add products.remote to the context with wso2 context edit: url (the broker's base URL), "+
-			"audience %s and grant kind exchange. Then run wso2 login again, because the login must ask for the "+
+		WithRecovery(fmt.Sprintf("Add products.remote to the context with choreo context edit: url (the broker's base URL), "+
+			"audience %s and grant kind exchange. Then run choreo login again, because the login must ask for the "+
 			"remote scopes.", contexts.RemoteConnectAudience))
 }
 

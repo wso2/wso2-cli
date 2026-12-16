@@ -107,7 +107,7 @@ var Declined = problem.New(problem.CategoryUsage, "shell.cancelled",
 	WithRecovery("Nothing further was done. Run the command again to start over.")
 
 // NonInteractive is the refusal the shell sends when nothing may be asked,
-// because --no-input, WSO2_NO_INPUT or a standard input that is not a terminal
+// because --no-input, CHOREO_NO_INPUT or a standard input that is not a terminal
 // forbade it: the same shell.non_interactive its own destructive commands
 // return, with the command as the user typed it as the subject. The wording
 // here is the --no-input case.
@@ -238,11 +238,13 @@ func exchange(toModule io.WriteCloser, fromModule io.Reader, options module.Opti
 			OutputMode:  protocol.EncodeOutputMode(invocation.OutputMode),
 			Policy:      &contractv1.InvocationPolicy{},
 			Context: &contractv1.InvocationContext{
-				Name:            invocation.Context.Name,
-				OrganizationId:  invocation.Context.OrganizationID,
-				Endpoint:        invocation.Context.Endpoint,
-				GatewayEndpoint: invocation.Context.GatewayEndpoint,
-				Project:         invocation.Context.Project,
+				Name:               invocation.Context.Name,
+				OrganizationId:     invocation.Context.OrganizationID,
+				Endpoint:           invocation.Context.Endpoint,
+				GatewayEndpoint:    invocation.Context.GatewayEndpoint,
+				Project:            invocation.Context.Project,
+				ConsoleEndpoint:    invocation.Context.ConsoleEndpoint,
+				OrganizationHandle: invocation.Context.OrganizationHandle,
 			},
 		}},
 	}); err != nil {

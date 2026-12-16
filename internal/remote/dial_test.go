@@ -100,7 +100,7 @@ func TestAgentDialerTreatsARefusedBridgeUpgradeAsTerminal(t *testing.T) {
 			t.Errorf("status %d: error %v is not terminal", status, err)
 			continue
 		}
-		want := map[int]string{http.StatusUnauthorized: "wso2 login", http.StatusForbidden: "access"}[status]
+		want := map[int]string{http.StatusUnauthorized: "choreo login", http.StatusForbidden: "access"}[status]
 		if !strings.Contains(terminal.Reason(), want) {
 			t.Errorf("status %d: reason %q does not mention %q", status, terminal.Reason(), want)
 		}

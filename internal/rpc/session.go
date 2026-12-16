@@ -165,7 +165,7 @@ func (s Session) checkRequiredCapabilities(hello *contractv1.Hello) error {
 			return trustProblem("rpc.unsupported_capability",
 				fmt.Sprintf("the %q module requires the %q protocol capability, which this shell does not provide",
 					s.namespace(), capability),
-				"Update the WSO2 CLI, or install a module version that this shell supports.")
+				"Update the Choreo CLI, or install a module version that this shell supports.")
 		}
 	}
 	return nil
@@ -205,11 +205,13 @@ func (s Session) sendInvoke(writer *protocol.Writer, invocation Invocation) erro
 				Interactive:    invocation.Interactive,
 			},
 			Context: &contractv1.InvocationContext{
-				Name:            invocation.Context.Name,
-				OrganizationId:  invocation.Context.OrganizationID,
-				Endpoint:        invocation.Context.Endpoint,
-				GatewayEndpoint: invocation.Context.GatewayEndpoint,
-				Project:         invocation.Context.Project,
+				Name:               invocation.Context.Name,
+				OrganizationId:     invocation.Context.OrganizationID,
+				Endpoint:           invocation.Context.Endpoint,
+				GatewayEndpoint:    invocation.Context.GatewayEndpoint,
+				Project:            invocation.Context.Project,
+				ConsoleEndpoint:    invocation.Context.ConsoleEndpoint,
+				OrganizationHandle: invocation.Context.OrganizationHandle,
 			},
 		}},
 	})

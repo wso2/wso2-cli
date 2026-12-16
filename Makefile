@@ -93,6 +93,8 @@ help:
 	@echo '  make smoke-build          Compile the live runs without executing them.'
 	@echo '  make release-check        Validate the release configuration.'
 	@echo '  make release-snapshot     Build every release artifact into dist/, publishing nothing.'
+	@echo '  make sync-skill [SKILL_COMMIT=<commit>]'
+	@echo '                           Copy the choreo-cli skill from wso2/agent-skills at a pinned commit.'
 	@echo ''
 	@echo 'Working on one product module:'
 	@echo '  make new-module NAMESPACE=<namespace>    Create modules/<namespace>, ready to build.'
@@ -129,7 +131,7 @@ new-module:
 ifndef NAMESPACE
 	$(error NAMESPACE is required: make new-module NAMESPACE=mycloud)
 endif
-	$(GO) run ./cmd/wso2-module-new -namespace '$(NAMESPACE)'
+	$(GO) run ./cmd/choreo-module-new -namespace '$(NAMESPACE)'
 
 # Compiles one module and stops there, which is the fastest way to find out
 # whether an edit still builds. Every module is its own Go module inside the
@@ -164,11 +166,11 @@ endif
 # run built, which is what makes the bare command work.
 DEFAULT_SHELL_VERSION := 1.0.0-dev
 
-# The command the shell is built as. Every message is written with "wso2" and
+# The command the shell is built as. Every message is written with "choreo" and
 # renamed as it is rendered, so this is the only place the command is named; a
 # release reads the same variable (.goreleaser.yaml). CLI_NAME=<name> builds
 # another one.
-CLI_NAME ?= ws
+CLI_NAME ?= choreo
 export CLI_NAME
 
 # Builds a shell that can actually launch a module, into bin/.
@@ -193,7 +195,7 @@ build-shell:
 	@mkdir -p bin
 	$(GO) build -ldflags \
 		"-X github.com/wso2/wso2-cli/internal/version.shellVersion=$(or $(SHELL_VERSION),$(DEFAULT_SHELL_VERSION)) -X github.com/wso2/wso2-cli/internal/output.commandName=$(CLI_NAME)" \
-		-o bin/$(CLI_NAME) ./cmd/wso2
+		-o bin/$(CLI_NAME) ./cmd/choreo
 	@echo "Built bin/$(CLI_NAME) reporting version $(or $(SHELL_VERSION),$(DEFAULT_SHELL_VERSION))."
 
 # Installs a module from this checkout, unpublished, so its author can run it
@@ -204,7 +206,7 @@ build-shell:
 # docs/adr/0011-local-module-install-through-a-development-origin.md.
 #
 # The version is a pinned prerelease, so nothing following stable is ever
-# offered it and `wso2 product update` leaves it alone. `wso2 product remove
+# offered it and `choreo product update` leaves it alone. `choreo product remove
 # <namespace>` takes it off again. VERSION names another one, for rehearsing
 # what a specific release will look like installed.
 #
@@ -212,10 +214,10 @@ build-shell:
 # that build reports, so the two cannot drift into the refusal below. The
 # protocol window is this checkout's, stated rather than assumed, and it is the
 # truth because build-shell above compiled that shell from this checkout. A
-# released wso2 is a different shell and has to say what it speaks. A module's
+# released choreo is a different shell and has to say what it speaks. A module's
 # declared shell range does not contain the 0.0.0-dev an uninjected build
 # reports, so a shell built the ordinary way installs a module and then refuses
-# to launch it. SHELL_VERSION names another version, for a released wso2 you
+# to launch it. SHELL_VERSION names another version, for a released choreo you
 # intend to run instead; the install is still refused up front when that version
 # could not launch the module.
 .PHONY: install-module
@@ -223,7 +225,7 @@ install-module: build-shell
 ifndef NAMESPACE
 	$(error NAMESPACE is required: make install-module NAMESPACE=mycloud)
 endif
-	$(GO) run ./cmd/wso2-module-dev -namespace '$(NAMESPACE)' \
+	$(GO) run ./cmd/choreo-module-dev -namespace '$(NAMESPACE)' \
 		$(if $(VERSION),-version '$(VERSION)') \
 		-shell-version '$(or $(SHELL_VERSION),$(DEFAULT_SHELL_VERSION))' \
 		-shell-protocols checkout \
@@ -247,7 +249,7 @@ endif
 ifndef VERSION
 	$(error VERSION is required: make gate-module NAMESPACE=$(NAMESPACE) VERSION=v1.2.0-rc.1)
 endif
-	$(GO) run ./cmd/wso2-module-release -tag '$(NAMESPACE)/$(VERSION)' -gate-only
+	$(GO) run ./cmd/choreo-module-release -tag '$(NAMESPACE)/$(VERSION)' -gate-only
 
 # The race detector roughly doubles how long the acceptance package takes, and
 # that package alone runs past go test's default per-binary timeout of ten
@@ -300,6 +302,19 @@ acceptance:
 release-snapshot:
 	$(GORELEASER) release --snapshot --clean
 
+# The choreo-cli skill the shell installs into coding agents is edited in
+# wso2/agent-skills and copied into internal/skill/embedded from one pinned
+# commit (ADR 0031). Without SKILL_COMMIT the recorded commit is copied again.
+# SKILL_REPOSITORY may name a local clone that holds the commit.
+# internal/skill's tests fail when the copy is edited by hand.
+SKILL_COMMIT ?= $(shell sed -n 's/.*"commit": "\([0-9a-f]*\)".*/\1/p' internal/skill/embedded/source.json)
+SKILL_REPOSITORY ?= https://github.com/wso2/agent-skills.git
+
+.PHONY: sync-skill
+sync-skill:
+	$(GO) run ./internal/skill/sync -commit '$(SKILL_COMMIT)' -repository '$(SKILL_REPOSITORY)'
+	$(GO) test -count=1 ./internal/skill/
+
 # Checks .goreleaser.yaml without building anything.
 .PHONY: release-check
 release-check:
@@ -343,7 +358,7 @@ smoke-logout:
 # deployment is configured.
 .PHONY: empirical-asgardeo
 empirical-asgardeo:
-	@$(smoke_env) WSO2_EMPIRICAL=1 \
+	@$(smoke_env) CHOREO_EMPIRICAL=1 \
 		$(GO) test $(SMOKE_FLAGS) $(SMOKE_PACKAGE) -run TestAsgardeoEmpirical
 
 # Answers the questions that decided how the shell derives access on a
@@ -353,7 +368,7 @@ empirical-asgardeo:
 # takes no resource indicator.
 .PHONY: empirical-thunder
 empirical-thunder:
-	@$(smoke_env) WSO2_EMPIRICAL=1 \
+	@$(smoke_env) CHOREO_EMPIRICAL=1 \
 		$(GO) test $(SMOKE_FLAGS) $(SMOKE_PACKAGE) -run TestThunderEmpirical
 
 # Brokers one acquisition the way a CI job does: inline, from a client secret

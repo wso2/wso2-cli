@@ -1,17 +1,17 @@
 {
   "schemaVersion": 1,
   "namespace": "intg",
-  "title": "Integration Platform",
+  "title": "Integration",
   "compatibility": {
     "shell": ">=0.1.0 <2.0.0",
     "protocolVersions": [3]
   },
   "capabilities": {
     "authAudiences": ["integration-management"],
-    "authScopes": ["cloud:project:read", "cloud:project:create", "ipaas:environment:read", "ipaas:deployment-pipeline:read", "ipaas:integration:read", "ipaas:integration:create", "ipaas:integration:delete", "ipaas:integration:build", "ipaas:integration:deploy", "ipaas:repository:read", "ipaas:observability:log-read"],
+    "authScopes": ["cloud:project:read", "cloud:project:create", "cloud:project:delete", "ipaas:environment:read", "ipaas:deployment-pipeline:read", "ipaas:integration:read", "ipaas:integration:create", "ipaas:integration:delete", "ipaas:integration:build", "ipaas:integration:deploy", "ipaas:repository:read", "ipaas:observability:log-read", "ipaas:config:read", "ipaas:endpoint:read", "cloud:resource-type:manage", "cloud:secret:manage"],
     "product": {
       "audience": "resource",
-      "scopes": ["cloud:project:read", "cloud:project:create", "ipaas:environment:read", "ipaas:deployment-pipeline:read", "ipaas:integration:read", "ipaas:integration:create", "ipaas:integration:delete", "ipaas:integration:build", "ipaas:integration:deploy", "ipaas:repository:read", "ipaas:observability:log-read"],
+      "scopes": ["cloud:project:read", "cloud:project:create", "cloud:project:delete", "ipaas:environment:read", "ipaas:deployment-pipeline:read", "ipaas:integration:read", "ipaas:integration:create", "ipaas:integration:delete", "ipaas:integration:build", "ipaas:integration:deploy", "ipaas:repository:read", "ipaas:observability:log-read", "ipaas:config:read", "ipaas:endpoint:read", "cloud:resource-type:manage", "cloud:secret:manage"],
       "grant": "exchange",
       "gateway": {
         "audience": "resource"

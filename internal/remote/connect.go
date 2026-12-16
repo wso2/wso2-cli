@@ -14,7 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-// Package remote implements ws remote connect: tunnel one workload's
+// Package remote implements choreo remote connect: tunnel one workload's
 // dependencies to the developer's machine.
 //
 // The flow is adapted from the OpenChoreo CLI's `occ remote` (see the notices
@@ -37,7 +37,7 @@ import (
 	"github.com/wso2/wso2-cli/sdk/problem"
 )
 
-// ConnectParams are the inputs to ws remote connect.
+// ConnectParams are the inputs to choreo remote connect.
 type ConnectParams struct {
 	// WorkloadPath is the workload file. Its spec.owner names the project and
 	// component; the organization comes from the token.

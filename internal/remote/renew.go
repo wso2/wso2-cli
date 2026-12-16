@@ -345,7 +345,7 @@ func (u *remoteUnit) adopt(ctx context.Context, resp *remoteconnect.ResolveRespo
 	for key := range newLive {
 		if _, isBound := u.bound[key]; !isBound && !u.warnedUnbound[key] {
 			u.warnedUnbound[key] = true
-			_, _ = fmt.Fprintf(u.out, "  ! %s is a new dependency; restart `wso2 remote connect` to open a local port for it\n", key)
+			_, _ = fmt.Fprintf(u.out, "  ! %s is a new dependency; restart `choreo remote connect` to open a local port for it\n", key)
 		}
 	}
 

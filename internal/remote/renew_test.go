@@ -342,8 +342,8 @@ func TestRenewStopsOnTerminalRefusal(t *testing.T) {
 	if calls := r.requests(); len(calls) != 1 {
 		t.Errorf("expected exactly one attempt for a terminal refusal, got %d", len(calls))
 	}
-	if got := out.String(); !strings.Contains(got, "wso2 login") {
-		t.Errorf("a 401 should point at `wso2 login`, got %q", got)
+	if got := out.String(); !strings.Contains(got, "choreo login") {
+		t.Errorf("a 401 should point at `choreo login`, got %q", got)
 	}
 }
 
@@ -429,8 +429,8 @@ func TestRenewStopsWhenTheLoginCanNoLongerBeExchanged(t *testing.T) {
 		t.Errorf("exchanges = %d, want one attempt before giving up", mints)
 	}
 	got := out.String()
-	if !strings.Contains(got, "wso2 login") || !strings.Contains(got, "session ended") {
-		t.Errorf("an expired login should end the session and name `wso2 login`, got %q", got)
+	if !strings.Contains(got, "choreo login") || !strings.Contains(got, "session ended") {
+		t.Errorf("an expired login should end the session and name `choreo login`, got %q", got)
 	}
 }
 

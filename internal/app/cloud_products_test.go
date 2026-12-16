@@ -53,7 +53,7 @@ var (
 	cloudIAMScopes  = []string{"iam:system"}
 )
 
-// cloudLogin is a shell set to log in to the dev WSO2 Cloud environment,
+// cloudLogin is a shell set to log in to the dev Choreo Cloud environment,
 // against an issuer that binds every authorization to one resource server,
 // counting the times it opens the browser.
 type cloudLogin struct {
@@ -78,7 +78,7 @@ func newCloudLoginWith(t *testing.T, opts fakeissuer.Options) *cloudLogin {
 	t.Helper()
 	keyring.MockInit()
 	opts.Host, opts.RequireResource = "localhost", true
-	// WSO2 Cloud's ThunderID offers device_sso and, on dev since 2026-11-19,
+	// Choreo Cloud's ThunderID offers device_sso and, on dev since 2026-11-19,
 	// issues a device secret on a reused browser sign-on too.
 	// ReusedBrowserSession models an environment not yet on that build.
 	opts.DeviceSSO = true
@@ -404,7 +404,7 @@ func TestACloudContextKeepsAStatedGrant(t *testing.T) {
 }
 
 // TestProductAddAsksNothingOnACloudContext proves the product add wizard is
-// for a context set up by hand: a WSO2 Cloud context's products come from its
+// for a context set up by hand: a Choreo Cloud context's products come from its
 // login, so a bare add there is the refusal, with nothing read.
 func TestProductAddAsksNothingOnACloudContext(t *testing.T) {
 	login := newCloudLogin(t)
@@ -520,15 +520,15 @@ func TestAnyLoginOfACloudContextRecordsItsProducts(t *testing.T) {
 		args        []string
 		environment string
 	}{
-		"named by --context":    {[]string{"login", "--context", "cloud-dev"}, ""},
-		"named by WSO2_CONTEXT": {[]string{"login"}, "cloud-dev"},
+		"named by --context":      {[]string{"login", "--context", "cloud-dev"}, ""},
+		"named by CHOREO_CONTEXT": {[]string{"login"}, "cloud-dev"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			login := newCloudLogin(t)
 			installCloudAPIM(t, login.shell)
 			login.run(t, "login")
 			t.Setenv(app.CloudEnvVar, "")
-			t.Setenv("WSO2_CONTEXT", testCase.environment)
+			t.Setenv("CHOREO_CONTEXT", testCase.environment)
 			args := append(testCase.args, "--verbose")
 			installCloudIAM(t, login.shell)
 
@@ -566,7 +566,7 @@ func TestACloudContextWithNoStoredEnvironmentIsLoggedInToAsBefore(t *testing.T) 
 	}
 }
 
-// The preview iam module declares system beside iam:system; on WSO2 Cloud only
+// The preview iam module declares system beside iam:system; on Choreo Cloud only
 // iam:system is a permission, so the Cloud table supplies it.
 func TestACloudIAMRecordTakesTheCloudScope(t *testing.T) {
 	login := newCloudLogin(t)
@@ -681,7 +681,7 @@ func TestACloudSignInThatHandsOutNoSecretSaysWhyAndHowOn(t *testing.T) {
 	}
 	refusal := login.errOut.String()
 	for _, want := range []string{"auth.device_secret_unavailable", "no shared sign-in",
-		"already signed in", "wso2 logout", "wso2 login", "productSessions: browser"} {
+		"already signed in", "choreo logout", "choreo login", "productSessions: browser"} {
 		if !strings.Contains(refusal, want) {
 			t.Errorf("the refusal does not say %q:\n%s", want, refusal)
 		}
@@ -703,10 +703,10 @@ func TestLoginDeviceOnACloudBrowserContextChangesNothingHoweverItIsReached(t *te
 		env    string
 		reader string
 	}{
-		"selected by default":   {args: []string{"login", "--device", "--no-input"}},
-		"named by --context":    {args: []string{"login", "--device", "--context", "cloud-dev"}},
-		"named by WSO2_CONTEXT": {args: []string{"login", "--device"}, env: "cloud-dev"},
-		"picked in the chooser": {args: []string{"login", "--device"}, reader: "\n\n"},
+		"selected by default":     {args: []string{"login", "--device", "--no-input"}},
+		"named by --context":      {args: []string{"login", "--device", "--context", "cloud-dev"}},
+		"named by CHOREO_CONTEXT": {args: []string{"login", "--device"}, env: "cloud-dev"},
+		"picked in the chooser":   {args: []string{"login", "--device"}, reader: "\n\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			login := newCloudLogin(t)
@@ -716,7 +716,7 @@ func TestLoginDeviceOnACloudBrowserContextChangesNothingHoweverItIsReached(t *te
 			// would record it.
 			installCloudIAM(t, login.shell)
 			t.Setenv(app.CloudEnvVar, "")
-			t.Setenv("WSO2_CONTEXT", testCase.env)
+			t.Setenv("CHOREO_CONTEXT", testCase.env)
 			if testCase.reader != "" {
 				login.shell.Reader = strings.NewReader(testCase.reader)
 			}
@@ -768,5 +768,114 @@ func TestAFailedCloudFirstRunWithDeviceLeavesNoDeviceCodeContext(t *testing.T) {
 	}
 	if kind := cloudContext(t, login.shell).Login.Kind; kind != contexts.KindOAuthBrowser {
 		t.Errorf("a failed device-code sign-in left the Cloud context signing in with %q", kind)
+	}
+}
+
+const (
+	cloudAMURL      = "https://development-wso2cloud.gateway.dev.cloud.example/agent-manager-service-agent-manager-api/api/v1"
+	cloudAMObserver = "https://agent-manager-observer.obs.dp.dev.cloud.example"
+)
+
+var cloudAMScopes = []string{"amp:project:read"}
+
+func installCloudAM(t *testing.T, shell app.Shell) {
+	t.Helper()
+	installFixture(t, shell, fixture.Module{Namespace: "am", Version: "0.1.0",
+		Product: &modules.ProductDescriptor{
+			Audience: modules.AudienceResource, Grant: contexts.GrantExchange, Scopes: cloudAMScopes,
+			Gateway: &modules.GatewayDescriptor{Audience: modules.AudienceResource},
+		}})
+}
+
+func TestCloudLoginRecordsAgentManagementsObserverAsItsGateway(t *testing.T) {
+	login := newCloudLogin(t)
+	installCloudAM(t, login.shell)
+
+	login.run(t, "login")
+
+	am := cloudContext(t, login.shell).Products["am"]
+	if am.Endpoint != cloudAMURL || am.Audience != cloudShared {
+		t.Errorf("am = %+v, want the environment's am URL and the shared resource", am)
+	}
+	if am.Gateway == nil {
+		t.Fatal("am records no gateway, want the environment's observer")
+	}
+	if am.Gateway.Endpoint != cloudAMObserver || am.Gateway.Audience != cloudShared ||
+		!slices.Equal(am.Gateway.Scopes, cloudAMScopes) {
+		t.Errorf("am gateway = %+v, want the observer under the shared resource with the product's scopes",
+			*am.Gateway)
+	}
+	if login.opened != 1 {
+		t.Errorf("the browser was opened %d times, want once", login.opened)
+	}
+}
+
+func TestCloudLoginRefreshesTheScopesOfAGatewayItWroteItself(t *testing.T) {
+	login := newCloudLogin(t)
+	installCloudAM(t, login.shell)
+	login.run(t, "login")
+
+	wider := append(slices.Clone(cloudAMScopes), "amp:agent:read")
+	installFixture(t, login.shell, fixture.Module{Namespace: "am", Version: "0.2.0",
+		Product: &modules.ProductDescriptor{
+			Audience: modules.AudienceResource, Grant: contexts.GrantExchange, Scopes: wider,
+			Gateway: &modules.GatewayDescriptor{Audience: modules.AudienceResource},
+		}})
+	login.run(t, "login")
+
+	am := cloudContext(t, login.shell).Products["am"]
+	if !slices.Equal(am.Scopes, wider) || am.Gateway == nil || !slices.Equal(am.Gateway.Scopes, wider) {
+		t.Errorf("am = %+v, gateway %+v; want both at the installed module's scopes %v", am, am.Gateway, wider)
+	}
+}
+
+const cloudIntgObserver = "https://cloud-obs-proxy.obs.dp.dev.cloud.example/wso2cloud-obs"
+
+func TestCloudLoginRecordsTheObservabilityProxyAsIntegrationsGateway(t *testing.T) {
+	login := newCloudLogin(t)
+	scopes := []string{"ipaas:integration:read", "ipaas:observability:log-read"}
+	installFixture(t, login.shell, fixture.Module{Namespace: "intg", Version: "0.1.0",
+		Product: &modules.ProductDescriptor{
+			Audience: modules.AudienceResource, Grant: contexts.GrantExchange, Scopes: scopes,
+			Gateway: &modules.GatewayDescriptor{Audience: modules.AudienceResource},
+		}})
+
+	login.run(t, "login")
+
+	intg := cloudContext(t, login.shell).Products["intg"]
+	if intg.Gateway == nil {
+		t.Fatal("intg records no gateway, want the environment's observability proxy")
+	}
+	if intg.Gateway.Endpoint != cloudIntgObserver || intg.Gateway.Audience != cloudShared ||
+		!slices.Equal(intg.Gateway.Scopes, scopes) {
+		t.Errorf("intg gateway = %+v, want the proxy under the shared resource with the product's scopes",
+			*intg.Gateway)
+	}
+}
+
+// A context recorded before the product had a gateway gains it at the next
+// login, once the installed module declares one.
+func TestCloudLoginRecordsAGatewayARecordWrittenBeforeItLacks(t *testing.T) {
+	login := newCloudLogin(t)
+	scopes := []string{"ipaas:integration:read"}
+	installFixture(t, login.shell, fixture.Module{Namespace: "intg", Version: "0.1.0",
+		Product: &modules.ProductDescriptor{Audience: modules.AudienceResource, Grant: contexts.GrantExchange,
+			Scopes: scopes}})
+	login.run(t, "login")
+	if gateway := cloudContext(t, login.shell).Products["intg"].Gateway; gateway != nil {
+		t.Fatalf("intg records gateway %+v from a module that declares none", *gateway)
+	}
+
+	installFixture(t, login.shell, fixture.Module{Namespace: "intg", Version: "0.2.0",
+		Product: &modules.ProductDescriptor{Audience: modules.AudienceResource, Grant: contexts.GrantExchange,
+			Scopes: scopes, Gateway: &modules.GatewayDescriptor{Audience: modules.AudienceResource}}})
+	login.run(t, "login")
+
+	intg := cloudContext(t, login.shell).Products["intg"]
+	if intg.Gateway == nil || intg.Gateway.Endpoint != cloudIntgObserver {
+		t.Fatalf("intg gateway = %+v, want the observability proxy", intg.Gateway)
+	}
+	if !strings.Contains(login.errOut.String(), `Recorded the "intg" product's gateway`) {
+		t.Errorf("stderr = %q, want the gateway announced", login.errOut.String())
 	}
 }

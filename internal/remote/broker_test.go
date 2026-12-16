@@ -121,10 +121,10 @@ func TestBrokerRefusalsAreTerminalOnlyWhenRetryingCannotHelp(t *testing.T) {
 		want     []string
 		absent   []string
 	}{
-		{401, `{"error":"bad audience","code":"unauthorized"}`, true, []string{"wso2 login", "wso2 remote connect"}, nil},
+		{401, `{"error":"bad audience","code":"unauthorized"}`, true, []string{"choreo login", "choreo remote connect"}, nil},
 		// Only an ended session is cured by starting a new one.
 		{403, `{"error":"the session reached its maximum age","code":"session_expired"}`, true,
-			[]string{"maximum age", "restart `wso2 remote connect`"}, nil},
+			[]string{"maximum age", "restart `choreo remote connect`"}, nil},
 		{403, `{"error":"you may not connect to this project","code":"permission_denied"}`, true,
 			[]string{"you may not connect to this project", "access"}, []string{"restart"}},
 		{403, `{"error":"production","code":"production_environment"}`, true,

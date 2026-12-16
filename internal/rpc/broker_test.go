@@ -137,7 +137,7 @@ func TestGuidanceTheModuleMayNotSeeReachesTheUserAnyway(t *testing.T) {
 	// comes from, which is exactly what a module must not learn. The module is
 	// sent the narrower refusal, and the shell reports its own when the module
 	// returns that refusal as its outcome.
-	const guidance = "Set WSO2_REFERENCE_DEV_CREDENTIAL to the credential for this context."
+	const guidance = "Set CHOREO_REFERENCE_DEV_CREDENTIAL to the credential for this context."
 	sent := problem.New(problem.CategoryAuthPolicy, "auth.credential_unavailable",
 		"the credential source the \"reference-local\" context names is not set").
 		WithRecovery("Set the credential source this context names, then retry the command.")
@@ -150,7 +150,7 @@ func TestGuidanceTheModuleMayNotSeeReachesTheUserAnyway(t *testing.T) {
 		t.Fatalf("Run returned %v", err)
 	}
 	refused := lastAccessAnswer(t, written).GetAccessDenied().GetProblem()
-	if strings.Contains(refused.GetRecovery(), "WSO2_REFERENCE_DEV_CREDENTIAL") {
+	if strings.Contains(refused.GetRecovery(), "CHOREO_REFERENCE_DEV_CREDENTIAL") {
 		t.Errorf("the module was told where the credential comes from: %q", refused.GetRecovery())
 	}
 	if outcome.Problem == nil {
@@ -313,6 +313,26 @@ func TestTheProjectReachesTheModuleWithTheInvocation(t *testing.T) {
 	}
 	if invoked == nil || invoked.GetContext().GetProject() != "orders" {
 		t.Fatalf("the invoke carried %+v, want the project", invoked.GetContext())
+	}
+}
+
+func TestTheConsoleAndOrganizationHandleReachTheModuleWithTheInvocation(t *testing.T) {
+	var toModule bytes.Buffer
+	invocation := statusInvocation()
+	invocation.Context.ConsoleEndpoint = "https://console.example/agents"
+	invocation.Context.OrganizationHandle = "acme-corp"
+	if _, err := testSession().Run(&toModule, moduleStream(t, conformingHello(), statusResult()), invocation); err != nil {
+		t.Fatalf("Run returned %v", err)
+	}
+	var invoked *contractv1.Invoke
+	for _, envelope := range shellMessages(t, &toModule) {
+		if envelope.GetInvoke() != nil {
+			invoked = envelope.GetInvoke()
+		}
+	}
+	if invoked == nil || invoked.GetContext().GetConsoleEndpoint() != "https://console.example/agents" ||
+		invoked.GetContext().GetOrganizationHandle() != "acme-corp" {
+		t.Fatalf("the invoke carried %+v, want the console and the organization handle", invoked.GetContext())
 	}
 }
 

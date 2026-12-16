@@ -103,7 +103,7 @@ func TestAllLegalKindsValidate(t *testing.T) {
 		"client-credentials": func(doc string) string {
 			return strings.NewReplacer(
 				`"kind": "oauth-browser"`, `"kind": "client-credentials"`,
-				`"credentialRef": "acme-cloud-login"`, `"clientSecretVariable": "WSO2_ACME_SECRET"`,
+				`"credentialRef": "acme-cloud-login"`, `"clientSecretVariable": "CHOREO_ACME_SECRET"`,
 			).Replace(doc)
 		},
 	} {
@@ -126,7 +126,7 @@ func TestValidateV2(t *testing.T) {
 		{"credentialRef holding a JWT-shaped value", replace(`"credentialRef": "acme-cloud-login"`, `"credentialRef": "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.c2ln"`), "contexts.document_malformed"},
 		{"clientSecretVariable alongside credentialRef on browser kind", addMember(`"clientSecretVariable": "MY_SECRET"`), "contexts.document_malformed"},
 		{"clientSecretVariable on token kind", asKind("pat", addMember(`"clientSecretVariable": "MY_SECRET"`)), "contexts.document_malformed"},
-		{"credentialRef alongside clientSecretVariable on client-credentials kind", asClientCredentials(replace(`"clientSecretVariable": "WSO2_ACME_SECRET"`, `"clientSecretVariable": "WSO2_ACME_SECRET", "credentialRef": "acme-cloud-login"`)), "contexts.document_malformed"},
+		{"credentialRef alongside clientSecretVariable on client-credentials kind", asClientCredentials(replace(`"clientSecretVariable": "CHOREO_ACME_SECRET"`, `"clientSecretVariable": "CHOREO_ACME_SECRET", "credentialRef": "acme-cloud-login"`)), "contexts.document_malformed"},
 		{"missing issuer on browser kind", replace(`"issuer": "https://issuer.example.test/t/acme/oauth2/token",`, ``), "contexts.document_malformed"},
 		{"missing clientId on browser kind", replace(`"clientId": "client-123",`, ``), "contexts.document_malformed"},
 		{"missing issuer on client-credentials kind", asClientCredentials(replace(`"issuer": "https://issuer.example.test/t/acme/oauth2/token",`, ``)), "contexts.document_malformed"},
@@ -152,13 +152,13 @@ func TestValidateV2(t *testing.T) {
 func TestValidateClientCredentialsIdentity(t *testing.T) {
 	doc := strings.NewReplacer(
 		`"kind": "oauth-browser"`, `"kind": "client-credentials"`,
-		`"credentialRef": "acme-cloud-login"`, `"clientSecretVariable": "WSO2_ACME_SECRET"`,
+		`"credentialRef": "acme-cloud-login"`, `"clientSecretVariable": "CHOREO_ACME_SECRET"`,
 	).Replace(validV2())
 	if _, err := contexts.Decode([]byte(doc)); err != nil {
 		t.Fatalf("client-credentials identity should validate: %v", err)
 	}
 	// A lowercase variable name is a value-shaped mistake, not a name.
-	bad := strings.Replace(doc, `"clientSecretVariable": "WSO2_ACME_SECRET"`, `"clientSecretVariable": "actual-secret-value"`, 1)
+	bad := strings.Replace(doc, `"clientSecretVariable": "CHOREO_ACME_SECRET"`, `"clientSecretVariable": "actual-secret-value"`, 1)
 	_, err := contexts.Decode([]byte(bad))
 	assertProblemCode(t, err, "contexts.document_malformed")
 }
@@ -203,7 +203,7 @@ func TestAContextRecordsNoCredentialValue(t *testing.T) {
 	// The document names where credentials come from. It must have nowhere to
 	// put a credential itself, so a reviewer can prove the absence from the
 	// types rather than from every writer of them.
-	// cloudEnvironment is the name of a WSO2 Cloud environment, never a secret.
+	// cloudEnvironment is the name of a Choreo Cloud environment, never a secret.
 	allowedContext := []string{
 		"name", "type", "credentialRef", "login", "organization", "project", "products", "cloudEnvironment",
 	}
@@ -218,7 +218,9 @@ func TestAContextRecordsNoCredentialValue(t *testing.T) {
 	// grant says where a product's access is derived and which public client
 	// asks for it: an issuer, a client identifier and scope names, no secret.
 	// gateway is a second location with its own audience and scope names.
-	allowedProduct := []string{"url", "audience", "scopes", "grant", "clientIdVariable", "clientSecretVariable", "gateway"}
+	// console is a location a result links to, which nothing is sent to.
+	allowedProduct := []string{"url", "audience", "scopes", "grant", "clientIdVariable", "clientSecretVariable", "gateway",
+		"console"}
 	allowedGrant := []string{"kind", "issuer", "clientId", "scopes", "resource"}
 	allowedGateway := []string{"url", "audience", "scopes"}
 
@@ -241,14 +243,14 @@ func TestAContextRecordsNoCredentialValue(t *testing.T) {
 
 func TestAWrittenDocumentCarriesNoCredentialValue(t *testing.T) {
 	const secret = "canary-client-secret-2f8c"
-	t.Setenv("WSO2_ACME_SECRET", secret)
+	t.Setenv("CHOREO_ACME_SECRET", secret)
 	document := documentV2()
 	document.Contexts[0].CredentialRef = ""
 	document.Contexts[0].Login = contexts.Login{
 		Kind:                 contexts.KindClientCredentials,
 		Issuer:               "https://issuer.example.test/t/acme/oauth2/token",
 		ClientID:             "client-123",
-		ClientSecretVariable: "WSO2_ACME_SECRET",
+		ClientSecretVariable: "CHOREO_ACME_SECRET",
 	}
 	root := install(t, document)
 
@@ -260,7 +262,7 @@ func TestAWrittenDocumentCarriesNoCredentialValue(t *testing.T) {
 	if strings.Contains(string(written), secret) {
 		t.Fatalf("the context document carries the secret value:\n%s", written)
 	}
-	if !strings.Contains(string(written), "WSO2_ACME_SECRET") {
+	if !strings.Contains(string(written), "CHOREO_ACME_SECRET") {
 		t.Fatalf("the context document does not name the secret source:\n%s", written)
 	}
 }
@@ -269,8 +271,8 @@ func TestAMissingContextDocumentSelectsTheEmptySelection(t *testing.T) {
 	// A shell with no context store still runs a command. A module that needs
 	// access is refused by the broker, with guidance; one that does not is
 	// unaffected. The fallback carries no name at all: a name here would be
-	// reported to users and modules as a context that wso2 context list does
-	// not show and wso2 context use cannot select.
+	// reported to users and modules as a context that choreo context list does
+	// not show and choreo context use cannot select.
 	loaded, err := contexts.Load(t.TempDir())
 	if err != nil {
 		t.Fatalf("Load returned %v", err)
@@ -299,7 +301,7 @@ func TestAMissingContextDocumentSelectsTheEmptySelection(t *testing.T) {
 
 func TestNamingAContextWhenNoneExistPointsAtCreatingOne(t *testing.T) {
 	// With no contexts configured there is nothing to select, so the refusal
-	// must not send the user to wso2 context use — the recovery that fits a
+	// must not send the user to choreo context use — the recovery that fits a
 	// mistyped name among existing contexts.
 	loaded, err := contexts.Load(t.TempDir())
 	if err != nil {
@@ -315,7 +317,7 @@ func TestNamingAContextWhenNoneExistPointsAtCreatingOne(t *testing.T) {
 	if !strings.Contains(refusal.Message, "no contexts exist") {
 		t.Errorf("the refusal does not say no contexts exist: %q", refusal.Message)
 	}
-	for _, command := range []string{"wso2 login", "wso2 context create"} {
+	for _, command := range []string{"choreo login", "choreo context create"} {
 		if !strings.Contains(refusal.Recovery, command) {
 			t.Errorf("the recovery does not name %s: %q", command, refusal.Recovery)
 		}
@@ -443,10 +445,10 @@ func TestTheFixtureRefusesToWriteIntoRealWSO2State(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	t.Setenv("WSO2_HOME", "")
+	t.Setenv("CHOREO_HOME", "")
 
-	if err := fixture.WriteV2(filepath.Join(home, ".wso2"), documentV2()); err == nil {
-		t.Fatal("the fixture wrote into the developer's real WSO2 state")
+	if err := fixture.WriteV2(filepath.Join(home, ".choreo"), documentV2()); err == nil {
+		t.Fatal("the fixture wrote into the developer's real Choreo state")
 	}
 }
 
@@ -495,7 +497,7 @@ func asClientCredentials(mutate func(doc string) string) func(doc string) string
 	return func(doc string) string {
 		return mutate(strings.NewReplacer(
 			`"kind": "oauth-browser"`, `"kind": "client-credentials"`,
-			`"credentialRef": "acme-cloud-login"`, `"clientSecretVariable": "WSO2_ACME_SECRET"`,
+			`"credentialRef": "acme-cloud-login"`, `"clientSecretVariable": "CHOREO_ACME_SECRET"`,
 		).Replace(doc))
 	}
 }
@@ -612,6 +614,40 @@ func TestAProductURLOverPlainHTTPIsRefusedWhenWritten(t *testing.T) {
 	document.Contexts[0].Products["reference"] = product
 	_, err := document.Encode()
 	assertProblemCode(t, err, "contexts.document_malformed")
+}
+
+// A product's console is a link handed to a person, so it follows the URL
+// rules every other location in a context does, and round-trips when it does.
+func TestAProductConsoleIsALinkTheShellWouldHandOut(t *testing.T) {
+	for console, wantCode := range map[string]string{
+		"https://console.example.test/agent-management": "",
+		"http://localhost:3000/integration":             "",
+		"http://console.example.test":                   "contexts.document_malformed",
+		"https://user:pass@console.example.test":        "contexts.document_malformed",
+		"console.example.test/agent-management":         "contexts.document_malformed",
+	} {
+		t.Run(console, func(t *testing.T) {
+			document := documentV2()
+			product := document.Contexts[0].Products["reference"]
+			product.Console = console
+			document.Contexts[0].Products["reference"] = product
+			encoded, err := document.Encode()
+			assertProblemCode(t, err, wantCode)
+			if wantCode != "" {
+				if strings.Contains(err.Error(), console) {
+					t.Errorf("the refusal echoes the console: %q", err.Error())
+				}
+				return
+			}
+			decoded, err := contexts.Decode(encoded)
+			if err != nil {
+				t.Fatalf("the encoded document does not decode: %v", err)
+			}
+			if got := decoded.Contexts[0].Products["reference"].Console; got != console {
+				t.Errorf("console = %q after a round trip, want %q", got, console)
+			}
+		})
+	}
 }
 
 // assertProblemCode proves an error is a typed problem with the given code.

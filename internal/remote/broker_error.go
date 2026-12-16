@@ -127,6 +127,6 @@ type Terminated interface {
 // The command names the user's next steps spell, in the form every suggestion
 // in this binary uses.
 const (
-	loginCommand   = "wso2 login"
-	connectCommand = "wso2 remote connect"
+	loginCommand   = "choreo login"
+	connectCommand = "choreo remote connect"
 )
