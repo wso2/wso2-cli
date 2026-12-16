@@ -144,6 +144,11 @@ func TestCloudEnvironmentLoginRefusals(t *testing.T) {
 			"console: https://console.example/home\n", "shell.input_malformed", exit.Usage},
 		{"console in plain http", "dev", "issuer: https://idp.example\nbaseDomain: d.example\nenvironment: development\n" +
 			"console: http://console.example\n", "shell.input_malformed", exit.Usage},
+		{"observer domain with a path", "dev", "issuer: https://idp.example\nbaseDomain: d.example\nenvironment: development\n" +
+			"observerDomain: obs.example/x\n", "shell.input_malformed", exit.Usage},
+		{"observer domain in capitals", "dev", "issuer: https://idp.example\nbaseDomain: d.example\nenvironment: development\n" +
+			"observerDomain: OBS.example\n", "shell.input_malformed", exit.Usage},
+		{"device on built-in prod", "prod-us", "", "shell.invalid_argument", exit.Usage},
 		{"console not a URL", "dev", "issuer: https://idp.example\nbaseDomain: d.example\nenvironment: development\n" +
 			"console: console.example\n", "shell.input_malformed", exit.Usage},
 	} {
@@ -154,7 +159,11 @@ func TestCloudEnvironmentLoginRefusals(t *testing.T) {
 				writeCloudEnvironment(t, shell.StateRoot, testCase.env, testCase.file)
 			}
 			shell.Reader = failIfReadReader{t}
-			if code := shell.Run([]string{"login"}); code != testCase.status {
+			args := []string{"login"}
+			if strings.HasPrefix(testCase.name, "device") {
+				args = append(args, "--device")
+			}
+			if code := shell.Run(args); code != testCase.status {
 				t.Fatalf("exit %d, want %d; stderr %s", code, testCase.status, errOut)
 			}
 			requireRefusal(t, errOut.String(), testCase.code)
@@ -178,5 +187,31 @@ func TestCloudEnvironmentYieldsToAnExplicitTarget(t *testing.T) {
 	}
 	if got := loadDocument(t, shell).DefaultContext; got != "local" {
 		t.Errorf("selected context = %q, want local", got)
+	}
+}
+
+// --device is refused on a built-in prod context however the login names it,
+// also when a file overrides the environment's values: prod registers the
+// shell's client with no device-code grant.
+func TestDeviceIsRefusedOnAnExistingProdContext(t *testing.T) {
+	shell, _, errOut, issuer := newCreatingLogin(t)
+	t.Setenv(app.CloudEnvVar, "prod-eu")
+	writeCloudEnvironment(t, shell.StateRoot, "prod-eu", cloudEnvironmentBody(issuer.URL))
+	shell.Reader = failIfReadReader{t}
+	if code := shell.Run([]string{"login"}); code != exit.OK {
+		t.Fatalf("login failed: exit %d, stderr %s", code, errOut)
+	}
+	for _, args := range [][]string{{"login", "--device"}, {"login", "--device", "--context", "cloud-prod-eu"}} {
+		errOut.Reset()
+		if code := shell.Run(args); code != exit.Usage {
+			t.Fatalf("%v: exit %d, want %d; stderr %s", args, code, exit.Usage, errOut)
+		}
+		requireRefusal(t, errOut.String(), "shell.invalid_argument")
+		if !strings.Contains(errOut.String(), "browser only") {
+			t.Errorf("%v: the refusal does not say prod signs in with a browser:\n%s", args, errOut)
+		}
+	}
+	if kind := loadDocument(t, shell).Contexts[0].Login.Kind; kind != contexts.KindOAuthBrowser {
+		t.Errorf("a refused --device changed the context's kind to %q", kind)
 	}
 }

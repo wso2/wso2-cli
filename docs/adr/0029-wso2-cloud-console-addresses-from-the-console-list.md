@@ -81,3 +81,9 @@ on the context, so a sign-in to another organization moves it with the
 session. Shell commands declare their result fields with
 `cobratree.ResultFields`, as a module's do, so `ws help --output json` lists
 `consoleUrl` where a command can return it.
+
+## Amendment (ADR 0032)
+
+`prod-us` and `prod-eu` are built into the binary, `console` included, and a
+file with either name replaces the built-in values. The environment file also
+gains `observerDomain`, where the observers are served.

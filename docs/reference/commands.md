@@ -86,8 +86,21 @@ names are `dev`, `stage`, `prod-us` (also `prod`) and `prod-eu`. Login writes
 a context named `cloud-<environment>` when the machine has none, selects it,
 and signs in through the browser, asking nothing.
 
-An environment's values are read from `cloud/<environment>.yaml` under the
-state directory:
+`prod-us` and `prod-eu` are built in, so a login to them needs no file. Any
+environment's values can be read from `cloud/<environment>.yaml` under the
+state directory; a file named for a built-in environment replaces it whole
+(ADR 0032). The built-in values are:
+
+| Member | `prod-us` | `prod-eu` |
+| --- | --- | --- |
+| `issuer` | `https://accounts.cloud.choreolabs.com` | `https://accounts.eu.cloud.choreolabs.com` |
+| `baseDomain` | `cloud.choreolabs.com` | `eu.cloud.choreolabs.com` |
+| `environment` | `prod-v2` | `prod-v2-eu` |
+| `clientId` | `WSO2_CLI` | `WSO2_CLI` |
+| `console` | `https://console.cloud.choreolabs.com` | `https://console.eu.cloud.choreolabs.com` |
+| `observerDomain` | `obs.dp.us.cloud.choreolabs.io` | `obs.dp.eu.cloud.choreolabs.io` |
+
+A file states these members:
 
 | Member | Meaning |
 | --- | --- |
@@ -96,13 +109,17 @@ state directory:
 | `environment` | The environment's name inside that domain. |
 | `clientId` | The OAuth client the shell presents itself as. Optional; `WSO2_CLI` when absent. |
 | `console` | The cloud console's origin, such as `https://console.cloud.wso2.com`: an `https` origin with no path (plain `http` only on a loopback host). Optional; without it no console address is recorded and no result links to a console. |
+| `observerDomain` | The domain the environment's observers, which serve build and runtime logs, are served under. Optional; `obs.dp.<baseDomain>` when absent. |
 
 A name that is not lowercase letters, digits and hyphens is refused with
 `shell.invalid_argument`, a missing file with
 `shell.cloud_environment_unknown` (exit 66), and a file missing a member or carrying an
 unknown one with `shell.input_malformed`, as is a `baseDomain` that is not a
-lowercase domain name, an `environment` that is not one host name label, or a
-`console` that is not an origin.
+lowercase domain name, an `environment` that is not one host name label, a
+`console` that is not an origin, or an `observerDomain` that is not a
+lowercase domain name. `--device` on `prod-us` or `prod-eu`, or on a context
+written for one, is refused with `shell.invalid_argument` before anything is
+written or sent: prod signs in with a browser only.
 
 ### Products on a Choreo Cloud context
 
