@@ -62,6 +62,9 @@ jobs:
             go.mod
             sdk/go.mod
 
+      - name: Fetch the embedded skill
+        uses: ./.github/actions/embedded-skill
+
       - name: Check shell formatting and vet
         if: needs.changes.outputs.shell == 'true'
         shell: bash
@@ -185,6 +188,9 @@ jobs:
             go.mod
             sdk/go.mod
 
+      - name: Fetch the embedded skill
+        uses: ./.github/actions/embedded-skill
+
       - name: Install govulncheck
         run: go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
 
@@ -235,6 +241,9 @@ jobs:
             go.mod
             sdk/go.mod
 
+      - name: Fetch the embedded skill
+        uses: ./.github/actions/embedded-skill
+
       # Only the installer and its removal run. The rest of the acceptance suite is
       # a Linux gate by design, and running it here would be proving something else.
       - name: Drive the Windows installer
@@ -258,6 +267,9 @@ jobs:
           cache-dependency-path: |
             go.mod
             sdk/go.mod
+
+      - name: Fetch the embedded skill
+        uses: ./.github/actions/embedded-skill
 
       # The gate is one script rather than a list of steps here, so the run a
       # contributor can reproduce locally is the same run that decides a pull
@@ -295,6 +307,9 @@ jobs:
           cache-dependency-path: |
             go.mod
             sdk/go.mod
+
+      - name: Fetch the embedded skill
+        uses: ./.github/actions/embedded-skill
 
       # The gate above proves the branch against itself, which is the graph no
       # released module has. This one reproduces a released module's graph

@@ -358,6 +358,12 @@ func cloneRepository(t *testing.T) string {
 	if combined, err := archive.CombinedOutput(); err != nil {
 		t.Fatalf("copying the checkout failed: %v\n%s", err, combined)
 	}
+	// The embedded skill is git-ignored and fetched by make embedded-skill
+	// (ADR 0031), so it is copied as well: the shell does not compile without it.
+	skillFolder := filepath.Join("internal", "skill", "embedded", "choreo-cli")
+	if err := os.CopyFS(filepath.Join(clone, skillFolder), os.DirFS(filepath.Join(root, skillFolder))); err != nil {
+		t.Fatalf("copying the embedded skill failed (run make embedded-skill): %v", err)
+	}
 	for _, arguments := range [][]string{
 		{"init", "--quiet"},
 		{"-c", "user.email=gate@example.invalid", "-c", "user.name=gate",

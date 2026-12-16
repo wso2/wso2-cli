@@ -24,7 +24,8 @@ import (
 
 // TestTheEmbeddedSkillIsTheSyncedCopy fails when a file under embedded/ was
 // edited, added or removed by hand. The skill is edited in wso2/agent-skills
-// and copied here by make sync-skill, which records the hash this checks.
+// and fetched here by make embedded-skill, at the commit and hash source.json
+// pins.
 func TestTheEmbeddedSkillIsTheSyncedCopy(t *testing.T) {
 	source, err := Embedded()
 	if err != nil {
@@ -39,7 +40,8 @@ func TestTheEmbeddedSkillIsTheSyncedCopy(t *testing.T) {
 	}
 	if hash != source.Hash {
 		t.Fatalf("the files under internal/skill/embedded/%s hash to %s, but source.json records %s.\n"+
-			"Edit the skill in wso2/agent-skills and run make sync-skill SKILL_COMMIT=<commit>.",
+			"Run make embedded-skill to fetch the pinned copy. Edit the skill in wso2/agent-skills, then\n"+
+			"make sync-skill SKILL_COMMIT=<commit> moves the pin.",
 			Name, hash, source.Hash)
 	}
 }

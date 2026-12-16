@@ -13,6 +13,13 @@ version: 2
 
 project_name: wso2-cli
 
+# The choreo-cli skill the shell embeds is not committed: only the pin in
+# internal/skill/embedded/source.json is (ADR 0031). This fetches it at that
+# commit, and does nothing when the folder already matches the pin's hash.
+before:
+  hooks:
+    - go run ./internal/skill/sync
+
 builds:
   # The shell is the only binary this repository releases. Modules are acquired
   # by the shell at runtime and are versioned independently, so they are not

@@ -48,6 +48,7 @@ var declaredScopes = []string{
 	"amp:llm-provider:deploy",
 	"amp:agent:read",
 	"amp:agent:create",
+	"amp:agent:delete",
 	"amp:agent:build",
 	"amp:agent:env-non-production",
 	"amp:observability:build-log-read",

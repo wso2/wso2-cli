@@ -31,3 +31,7 @@
 
 # Local workspace files
 go.work.sum
+
+# The choreo-cli skill, fetched at the commit internal/skill/embedded/source.json
+# pins by make embedded-skill (ADR 0031). Only source.json is committed.
+/internal/skill/embedded/choreo-cli/
