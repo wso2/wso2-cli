@@ -20,7 +20,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -269,7 +268,7 @@ func (s Shell) contextArgument(name string) string {
 	if err != nil {
 		return ""
 	}
-	selectedByDefault := os.Getenv("CHOREO_CONTEXT")
+	selectedByDefault, _, _ := namedContext("")
 	if selectedByDefault == "" {
 		document, err := contexts.Load(root)
 		if err != nil {

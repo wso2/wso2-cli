@@ -86,6 +86,14 @@ names are `dev`, `stage`, `prod-us` (also `prod`) and `prod-eu`. Login writes
 a context named `cloud-<environment>` when the machine has none, selects it,
 and signs in through the browser, asking nothing.
 
+Every other command acts on `cloud-<environment>` too, so a shell with
+`CHOREO_CLOUD_ENV=prod-us` stays on prod US whichever context a later login
+selected. A command picks its context in this order: `--context`, then
+`CHOREO_CONTEXT`, then `CHOREO_CLOUD_ENV`, then the selected context. When the
+environment's context does not exist, the command is refused with
+`contexts.unknown_context` (exit 66), naming `choreo login`. A value that is not
+an environment name is refused with `shell.invalid_argument` on any command.
+
 `prod-us` and `prod-eu` are built in, so a login to them needs no file. Any
 environment's values can be read from `cloud/<environment>.yaml` under the
 state directory; a file named for a built-in environment replaces it whole

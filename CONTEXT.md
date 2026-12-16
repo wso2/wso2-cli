@@ -168,7 +168,9 @@ One Choreo Cloud deployment a login can sign in to, named by `CHOREO_CLOUD_ENV`
 `baseDomain`, `environment`, client, console and observer domain. `prod-us` and
 `prod-eu` are built into the binary; any environment can be stated in an
 environment file, `cloud/<env>.yaml`, which replaces a built-in one of the same
-name (ADR 0032).
+name (ADR 0032). Each environment has one context, `cloud-<env>`, which
+`CHOREO_CLOUD_ENV` selects on every command, after `--context` and
+`CHOREO_CONTEXT`.
 _Avoid_: Cloud target, stack, deployment (for the environment itself)
 
 **Observer**:

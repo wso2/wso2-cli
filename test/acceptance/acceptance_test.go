@@ -358,6 +358,16 @@ func copyExecutable(source, destination string) error {
 }
 
 func TestMain(m *testing.M) {
+	// Every choreo the suite runs inherits this process's environment. The
+	// variables that select a context, exported by the developer's shell (such
+	// as CHOREO_CLOUD_ENV=dev), would select one no test configured, so the
+	// suite starts without them; a test that needs one sets it with t.Setenv.
+	for _, name := range []string{"CHOREO_CLOUD_ENV", "CHOREO_CONTEXT"} {
+		if err := os.Unsetenv(name); err != nil {
+			fmt.Fprintf(os.Stderr, "unset %s: %v\n", name, err)
+			os.Exit(1)
+		}
+	}
 	code := m.Run()
 	builds.remove()
 	os.Exit(code)

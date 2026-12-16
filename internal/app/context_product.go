@@ -18,7 +18,6 @@ package app
 
 import (
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 
@@ -153,17 +152,18 @@ func (s Shell) contextProductRemoveCommand() *cobra.Command {
 }
 
 // targetContextName is the context a product subcommand acts on: --context,
-// else CHOREO_CONTEXT, else the selected one. The document is what refuses a
-// name it does not declare.
+// else CHOREO_CONTEXT, else CHOREO_CLOUD_ENV's context, else the selected one
+// (namedContext). The document is what refuses a name it does not declare.
 func targetContextName(command *cobra.Command, document contexts.Document) (string, error) {
-	name := ""
+	flagName := ""
 	if flag := shellFlag(command, contextFlag); flag != nil {
-		name = flag.Value.String()
+		flagName = flag.Value.String()
 	}
-	if name == "" {
-		name = os.Getenv("CHOREO_CONTEXT")
+	name, cloudEnv, err := namedContext(flagName)
+	if err != nil {
+		return "", err
 	}
-	selected, err := document.Select(name)
+	selected, err := selectNamed(document, name, cloudEnv)
 	if err != nil {
 		return "", err
 	}

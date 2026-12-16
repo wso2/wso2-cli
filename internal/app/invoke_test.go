@@ -204,30 +204,40 @@ func twoContextDocument() contexts.Document {
 func installSelectionDocument(t *testing.T) Shell {
 	t.Helper()
 	root := filepath.Join(t.TempDir(), "state")
-	if err := fixture.WriteV2(root, twoContextDocument()); err != nil {
+	document := twoContextDocument()
+	// The context a CHOREO_CLOUD_ENV=dev login writes.
+	document.Contexts = append(document.Contexts, contexts.Context{Name: "cloud-dev", Type: "onprem",
+		CredentialRef: "acme-cloud-dev", Login: contexts.Login{Kind: contexts.KindPAT}})
+	if err := fixture.WriteV2(root, document); err != nil {
 		t.Fatalf("fixture.WriteV2 returned %v", err)
 	}
 	return Shell{StateRoot: root}
 }
 
 func TestContextSelectionOrder(t *testing.T) {
-	// Three-source resolution, most specific wins: the --context flag beats
-	// CHOREO_CONTEXT, which beats the document's default context.
+	// Four-source resolution, most specific wins: the --context flag beats
+	// CHOREO_CONTEXT, which beats CHOREO_CLOUD_ENV's cloud-<env> context,
+	// which beats the document's default context.
 	cases := []struct {
 		name     string
 		args     []string
 		env      string // CHOREO_CONTEXT value, "" unset
+		cloudEnv string // CHOREO_CLOUD_ENV value, "" unset
 		expected string
 	}{
-		{"flag wins over env and default", []string{"--context", "second"}, "first", "second"},
-		{"env wins over default", nil, "second", "second"},
-		{"default when nothing is set", nil, "", "first"},
-		{"flag with equals form", []string{"--context=second"}, "", "second"},
+		{"flag wins over env and default", []string{"--context", "second"}, "first", "", "second"},
+		{"env wins over default", nil, "second", "", "second"},
+		{"default when nothing is set", nil, "", "", "first"},
+		{"flag with equals form", []string{"--context=second"}, "", "", "second"},
+		{"cloud env wins over default", nil, "", "dev", "cloud-dev"},
+		{"env wins over cloud env", nil, "second", "dev", "second"},
+		{"flag wins over cloud env", []string{"--context", "second"}, "", "dev", "second"},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
 			shell := installSelectionDocument(t)
 			t.Setenv("CHOREO_CONTEXT", testCase.env)
+			t.Setenv(CloudEnvVar, testCase.cloudEnv)
 
 			line, err := parseProductArgs("reference", parsetree.Tree{}, testCase.args, output.ModeTable)
 			if err != nil {

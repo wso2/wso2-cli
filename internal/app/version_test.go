@@ -121,8 +121,13 @@ func TestVersionRejectsUnexpectedArguments(t *testing.T) {
 	}
 }
 
+// newShell is a shell on an empty state root. CHOREO_CONTEXT and
+// CHOREO_CLOUD_ENV are cleared, since every command reads them to select a
+// context; a test that needs one sets it after this.
 func newShell(t *testing.T) (app.Shell, *bytes.Buffer, *bytes.Buffer) {
 	t.Helper()
+	t.Setenv("CHOREO_CONTEXT", "")
+	t.Setenv(app.CloudEnvVar, "")
 	out := &bytes.Buffer{}
 	errOut := &bytes.Buffer{}
 	return app.Shell{

@@ -19,7 +19,6 @@ package app
 import (
 	"errors"
 	"fmt"
-	"os"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -131,12 +130,13 @@ func (s Shell) whoami(command *cobra.Command) error {
 	// context and secure-store checks against it (see doctor.go's doc
 	// comment on doctor) — so the two commands share the code, not the
 	// justification.
-	contextName := ""
+	flagName := ""
 	if flag := shellFlag(command, contextFlag); flag != nil {
-		contextName = flag.Value.String()
+		flagName = flag.Value.String()
 	}
-	if contextName == "" {
-		contextName = os.Getenv("CHOREO_CONTEXT")
+	contextName, cloudEnv, err := namedContext(flagName)
+	if err != nil {
+		return err
 	}
 
 	document, err := contexts.Load(root)
@@ -148,7 +148,7 @@ func (s Shell) whoami(command *cobra.Command) error {
 	if len(document.Contexts) > 0 && contextName == "" && document.DefaultContext == "" {
 		report.Recovery = "No context is selected. Run choreo context use <name> to select one."
 	} else if len(document.Contexts) > 0 {
-		selected, selErr := document.Select(contextName)
+		selected, selErr := selectNamed(document, contextName, cloudEnv)
 		if selErr != nil {
 			// An unresolvable --context name is the caller's argument
 			// mistake, refused the way every other context-selecting command

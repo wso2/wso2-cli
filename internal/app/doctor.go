@@ -23,7 +23,6 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -169,8 +168,9 @@ func (s Shell) doctor(command *cobra.Command, online bool) error {
 	if err != nil {
 		return err
 	}
-	// --context wins over CHOREO_CONTEXT, which wins over the document's default
-	// context — the same precedence Shell.selectionAndDocument applies for
+	// --context wins over CHOREO_CONTEXT, which wins over CHOREO_CLOUD_ENV's
+	// context, which wins over the document's default context — the same
+	// precedence Shell.selectionAndDocument applies for
 	// choreo login and choreo logout (internal/app/invoke.go:152). It is
 	// duplicated rather than reused because this command needs the document
 	// even when selection fails (to run the context and secure-store checks
@@ -178,12 +178,13 @@ func (s Shell) doctor(command *cobra.Command, online bool) error {
 	// that cannot be told apart from a load failure.
 	// TestDoctorHonorsContextPrecedence pins that this stays in step with
 	// selectionAndDocument's own precedence.
-	contextName := ""
+	flagName := ""
 	if flag := shellFlag(command, contextFlag); flag != nil {
-		contextName = flag.Value.String()
+		flagName = flag.Value.String()
 	}
-	if contextName == "" {
-		contextName = os.Getenv("CHOREO_CONTEXT")
+	contextName, cloudEnv, err := namedContext(flagName)
+	if err != nil {
+		return err
 	}
 
 	document, loadErr := contexts.Load(root)
@@ -279,7 +280,7 @@ func (s Shell) doctor(command *cobra.Command, online bool) error {
 		failures[checkSession] = typed
 		findings = append(findings, failFinding(checkSession, typed))
 	default:
-		chosen, selErr := document.Select(contextName)
+		chosen, selErr := selectNamed(document, contextName, cloudEnv)
 		if selErr != nil {
 			// An unresolvable --context name is the caller's argument
 			// mistake, not a health finding: it is refused the way every
