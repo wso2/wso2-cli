@@ -76,7 +76,8 @@ func (s Shell) contextCreateCommand() *cobra.Command {
 			// The wizard sets up a Thunder context, so a provider named
 			// otherwise is created from its flags.
 			wizardProvider := flags.provider == "" || flags.provider == contexts.ProviderThunder
-			if flags.loginProduct == "" && flags.issuer == "" && flags.url == "" && wizardProvider && !flags.basic {
+			if flags.loginProduct == "" && flags.issuer == "" && flags.url == "" && wizardProvider && !flags.basic &&
+				flags.username == "" {
 				if may, _ := s.mayPrompt(flags.noInput); may {
 					return s.contextCreateWizard(command, name, flags)
 				}

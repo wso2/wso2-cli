@@ -849,6 +849,9 @@ func (s Shell) refuseUnacceptedBasic(built contexts.Context) error {
 	if installed == nil || installed.Receipt.Capabilities.Product.AcceptsBasic() {
 		return nil
 	}
-	return inputProblem(fmt.Sprintf("logs the context %q in with a %s login through the %q product, whose "+
-		"installed module does not accept one", built.Name, contexts.KindBasic, built.Login.Product))
+	return problem.New(problem.CategoryUsage, "shell.input_malformed",
+		fmt.Sprintf("the context file logs the context %q in with a %s login through the %q product, whose "+
+			"installed module does not accept one", built.Name, contexts.KindBasic, built.Login.Product)).
+		WithRecovery("The context document was not changed. Name a product whose module accepts a basic login, " +
+			"or give the context another login kind.")
 }

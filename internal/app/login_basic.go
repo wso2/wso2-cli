@@ -46,7 +46,7 @@ func (s Shell) loginBasic(selected contexts.Selection, flags loginFlags) error {
 	}
 	name := selected.Context.Name
 	loginProduct := selected.Identity.LoginProduct
-	if flags.only != "" && flags.only != loginProduct {
+	if flags.only != "" && flags.only != loginProduct && !basicGatewayKey(selected.Identity, flags.only) {
 		return problem.New(problem.CategoryUsage, "shell.invalid_argument",
 			fmt.Sprintf("--only %s names a product the %q context does not reach; its %s login reaches %s alone",
 				flags.only, name, contexts.KindBasic, loginProduct)).
@@ -101,6 +101,13 @@ func (s Shell) loginBasic(selected contexts.Selection, flags loginFlags) error {
 	}
 	return output.NextStep(s.Streams.Out,
 		"Run choreo "+loginProduct+" status"+s.contextFlag(name)+" to see what to run first.")
+}
+
+// basicGatewayKey reports whether key names the login product's recorded
+// gateway, which the same password reaches.
+func basicGatewayKey(identity contexts.Account, key string) bool {
+	product := identity.Products[identity.LoginProduct]
+	return product.Gateway != nil && key == contexts.GatewayKey(identity.LoginProduct)
 }
 
 var basicLoginDeadline = 30 * time.Second

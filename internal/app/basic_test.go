@@ -460,9 +460,37 @@ func TestApplyRefusesABasicContextOnAProductThatDeclaresNone(t *testing.T) {
 			if code == exit.OK || !strings.Contains(errOut, "basic") {
 				t.Fatalf("exit %d: %s%s", code, out, errOut)
 			}
+			if strings.Contains(errOut, "Nothing was installed") {
+				t.Errorf("the refusal claims nothing was installed, though apply may have installed it:\n%s", errOut)
+			}
 			if _, found := loadDocument(t, shell).Find("x"); found {
 				t.Fatal("the context was written")
 			}
 		})
+	}
+}
+
+func TestAUsernameWithoutBasicIsRefusedBeforeTheWizardAsks(t *testing.T) {
+	shell, _ := basicShell(t)
+	shell.Reader = failIfReadReader{t}
+	code, out, errOut := run(t, shell, "context", "create", "demo", "--username", amUser)
+	if code != exit.Usage || !strings.Contains(errOut, "--basic") {
+		t.Fatalf("exit %d: %s%s", code, out, errOut)
+	}
+}
+
+func TestLoginOnlyTakesTheRecordedGatewayOfABasicContext(t *testing.T) {
+	shell, am := basicShell(t)
+	createBasic(t, shell, am.URL)
+	code, out, errOut := run(t, shell, "login", "--context", "local-am", "--only", "am/gateway")
+	if code != exit.Usage {
+		t.Fatalf("a gateway that is not recorded was taken: exit %d: %s%s", code, out, errOut)
+	}
+	mustRun(t, shell, "context", "product", "add", "am", "--url", am.URL, "--gateway",
+		"https://gateway.example", "--replace", "--context", "local-am")
+	shell.Reader = strings.NewReader(amPassword + "\n")
+	mustRun(t, shell, "login", "--context", "local-am", "--only", "am/gateway")
+	if _, ok := storedPassword(t, shell); !ok {
+		t.Fatal("the password was not stored")
 	}
 }
