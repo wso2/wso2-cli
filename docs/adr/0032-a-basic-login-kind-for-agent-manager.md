@@ -1,6 +1,7 @@
 # A basic login kind for Agent Manager
 
-**Status:** Proposed
+**Status:** Proposed; amended by
+[ADR 0033](0033-a-module-opts-in-to-the-basic-login-kind.md)
 **Date:** 2026-12-14
 
 ## Context and Problem Statement
