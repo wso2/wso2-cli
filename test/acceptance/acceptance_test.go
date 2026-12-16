@@ -363,7 +363,10 @@ func TestMain(m *testing.M) {
 	// as CHOREO_CLOUD_ENV=dev), would select one no test configured, so the
 	// suite starts without them; a test that needs one sets it with t.Setenv.
 	for _, name := range []string{"CHOREO_CLOUD_ENV", "CHOREO_CONTEXT"} {
-		os.Unsetenv(name)
+		if err := os.Unsetenv(name); err != nil {
+			fmt.Fprintf(os.Stderr, "unset %s: %v\n", name, err)
+			os.Exit(1)
+		}
 	}
 	code := m.Run()
 	builds.remove()
