@@ -35,23 +35,43 @@
 //	delay-ms      milliseconds to wait before writing standard output
 //	linger-ms     milliseconds to stay alive after writing, or "forever"
 //	exit-code     the process exit status
+//	spawn-holder  start a child that inherits standard output and standard
+//	              error and never exits, before writing anything. "group"
+//	              leaves the child in the module's process group; "detached"
+//	              moves it out of the group where the platform allows. The
+//	              child's process ID is written to holder.pid, so a test can
+//	              end it whatever the shell does.
 package main
 
 import (
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 )
 
+// holdArgument makes this executable run as a holder: a descendant that keeps
+// the module's standard output and standard error open. The shell launches a
+// module with no arguments, so a module itself never sees it.
+const holdArgument = "hold"
+
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == holdArgument {
+		hold()
+	}
+
 	executable, err := os.Executable()
 	if err != nil {
 		os.Exit(90)
 	}
 	directory := filepath.Dir(executable)
+
+	if mode, err := os.ReadFile(filepath.Join(directory, "spawn-holder")); err == nil {
+		spawnHolder(executable, directory, strings.TrimSpace(string(mode)))
+	}
 
 	if _, err := os.Stat(filepath.Join(directory, "dump-env")); err == nil {
 		for _, entry := range os.Environ() {
@@ -86,6 +106,32 @@ func main() {
 	_ = os.Stdout.Close()
 	_, _ = io.Copy(io.Discard, os.Stdin)
 	os.Exit(readExitCode(directory))
+}
+
+// spawnHolder starts a copy of this executable as a holder, sharing this
+// module's standard output and standard error, and records its process ID.
+func spawnHolder(executable, directory, mode string) {
+	holder := exec.Command(executable, holdArgument)
+	holder.Stdout = os.Stdout
+	holder.Stderr = os.Stderr
+	if mode == "detached" {
+		detach(holder)
+	}
+	if err := holder.Start(); err != nil {
+		os.Exit(91)
+	}
+	pid := []byte(strconv.Itoa(holder.Process.Pid))
+	if err := os.WriteFile(filepath.Join(directory, "holder.pid"), pid, 0o644); err != nil {
+		os.Exit(92)
+	}
+}
+
+// hold never returns. It sleeps rather than blocks on a channel for the reason
+// linger gives.
+func hold() {
+	for {
+		time.Sleep(time.Hour)
+	}
 }
 
 // lingering reports whether this module was asked to stay alive rather than

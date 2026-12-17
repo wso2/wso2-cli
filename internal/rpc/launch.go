@@ -94,10 +94,22 @@ func (l Launcher) Invoke(ctx context.Context, invocation Invocation) (Outcome, e
 	}
 	diagnostics := newBoundedWriter(l.DiagnosticLimit)
 	command.Stderr = diagnostics
+	// Standard error is copied by os/exec, and Wait waits for that copy. A
+	// descendant that inherited the stream would keep it open after the
+	// module exits, so Wait gives up on it after the termination grace.
+	command.WaitDelay = TerminationGrace
+	prepareProcessTree(command)
 
 	if err := command.Start(); err != nil {
 		return Outcome{}, l.spawnProblem(err)
 	}
+	tree, err := startedProcessTree(command)
+	if err != nil {
+		_ = command.Process.Kill()
+		_ = command.Wait()
+		return Outcome{}, l.spawnProblem(err)
+	}
+	defer tree.release()
 
 	deadline := newAnswerDeadline(invocation.timeout())
 	defer deadline.stop()
@@ -109,7 +121,7 @@ func (l Launcher) Invoke(ctx context.Context, invocation Invocation) (Outcome, e
 		Confirmer:    l.Confirmer,
 		holdDeadline: deadline.hold,
 	}
-	outcome, sessionErr := l.runSession(ctx, command, toModule, fromModule, session, invocation, deadline)
+	outcome, sessionErr := l.runSession(ctx, command, tree, toModule, fromModule, session, invocation, deadline)
 
 	captured := diagnostics.Diagnostics()
 	outcome.Diagnostics = captured
@@ -125,6 +137,7 @@ func (l Launcher) Invoke(ctx context.Context, invocation Invocation) (Outcome, e
 func (l Launcher) runSession(
 	ctx context.Context,
 	command *exec.Cmd,
+	tree processTree,
 	toModule io.WriteCloser,
 	fromModule io.ReadCloser,
 	session Session,
@@ -156,7 +169,7 @@ func (l Launcher) runSession(
 
 	// The module is finished with either way, so it is stopped before this
 	// returns and its exit status is available to classify.
-	waitErr := l.stop(command, toModule, ended)
+	waitErr := l.stop(command, tree, toModule, fromModule, ended)
 
 	switch {
 	case ending != nil:
@@ -199,14 +212,25 @@ func (l Launcher) checkExit(waitErr error) error {
 // forever writing to a standard output nobody reads any more. Either way the
 // child is gone before Invoke returns.
 //
+// The kill reaches the module's whole process tree, because a process the
+// module started inherits its standard output and would otherwise keep the
+// stream open, and the session reading it, after the module itself is gone.
+// A descendant can still escape the tree on Unix by leaving the module's
+// process group, so if the stream is still open one grace after the kill, the
+// shell closes its own end of it. The session then ends on the read error.
+//
 // The wait on ended comes first because Wait closes the pipe the session reads
 // from, so nothing may still be reading it.
-func (l Launcher) stop(command *exec.Cmd, toModule io.WriteCloser, ended <-chan struct{}) error {
+func (l Launcher) stop(
+	command *exec.Cmd,
+	tree processTree,
+	toModule io.WriteCloser,
+	fromModule io.Closer,
+	ended <-chan struct{},
+) error {
 	_ = toModule.Close()
 
-	if !waitOrKill(command, ended) {
-		// Signalling the whole process group is out of scope for the proof,
-		// so a module that spawned children of its own may leave them behind.
+	if !waitOrKill(ended, tree.kill) && !waitOrKill(ended, func() { _ = fromModule.Close() }) {
 		<-ended
 	}
 
@@ -216,22 +240,26 @@ func (l Launcher) stop(command *exec.Cmd, toModule io.WriteCloser, ended <-chan 
 		waitErr = command.Wait()
 		close(exited)
 	}()
-	waitOrKill(command, exited)
+	// The tree is not signalled here: Wait may already have reaped the
+	// module, after which its group ID could in principle be reused. Killing
+	// the module is enough, and WaitDelay bounds the wait for a stream a
+	// descendant still holds.
+	waitOrKill(exited, func() { _ = command.Process.Kill() })
 	<-exited
 	return waitErr
 }
 
-// waitOrKill waits for a signal until the termination grace expires, killing
-// the module if it has not arrived. It reports whether the signal arrived
-// before the kill.
-func waitOrKill(command *exec.Cmd, signal <-chan struct{}) bool {
+// waitOrKill waits for a signal until the termination grace expires, calling
+// kill if it has not arrived. It reports whether the signal arrived before the
+// kill.
+func waitOrKill(signal <-chan struct{}, kill func()) bool {
 	grace := time.NewTimer(TerminationGrace)
 	defer grace.Stop()
 	select {
 	case <-signal:
 		return true
 	case <-grace.C:
-		_ = command.Process.Kill()
+		kill()
 		return false
 	}
 }

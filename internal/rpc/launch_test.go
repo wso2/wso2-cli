@@ -89,6 +89,9 @@ type script struct {
 	linger string
 	// exitCode is the module's exit status.
 	exitCode int
+	// holder makes the module start a descendant that holds its standard
+	// output and standard error open forever: "group" or "detached".
+	holder string
 }
 
 // install writes a scripted fake module into a private directory and returns a
@@ -125,6 +128,10 @@ func install(t *testing.T, scripted script) Launcher {
 	}
 	if scripted.exitCode != 0 {
 		write("exit-code", []byte(strconv.Itoa(scripted.exitCode)))
+	}
+	if scripted.holder != "" {
+		write("spawn-holder", []byte(scripted.holder))
+		t.Cleanup(func() { endHolder(t, directory) })
 	}
 
 	return Launcher{
@@ -254,6 +261,81 @@ func TestAModuleThatNeverAnswersIsTerminated(t *testing.T) {
 	if limit := 200*time.Millisecond + TerminationGrace + 5*time.Second; elapsed > limit {
 		t.Errorf("the shell was held for %s, want at most %s", elapsed, limit)
 	}
+}
+
+// endHolder ends the descendant a scripted module started, whatever the shell
+// did to it, so a failing test leaves no process behind.
+func endHolder(t *testing.T, directory string) {
+	t.Helper()
+	pid, ok := holderPID(t, directory)
+	if !ok {
+		return
+	}
+	if holder, err := os.FindProcess(pid); err == nil {
+		_ = holder.Kill()
+		_ = holder.Release()
+	}
+}
+
+// holderPID reads the process ID of the descendant a scripted module started.
+func holderPID(t *testing.T, directory string) (int, bool) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(directory, "holder.pid"))
+	if err != nil {
+		return 0, false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Fatalf("the holder's process ID %q is not a number", raw)
+	}
+	return pid, true
+}
+
+// invokeWithin runs one invocation and fails the test if it has not returned
+// within limit, rather than letting a held shell hang the test binary.
+func invokeWithin(t *testing.T, launcher Launcher, invocation Invocation, limit time.Duration) (Outcome, error) {
+	t.Helper()
+	type returned struct {
+		outcome Outcome
+		err     error
+	}
+	done := make(chan returned, 1)
+	go func() {
+		outcome, err := launcher.Invoke(t.Context(), invocation)
+		done <- returned{outcome, err}
+	}()
+	select {
+	case r := <-done:
+		return r.outcome, r.err
+	case <-time.After(limit):
+		t.Fatalf("the shell was still held after %s", limit)
+		return Outcome{}, nil
+	}
+}
+
+// heldShellLimit bounds how long a timed-out module may hold the shell: the
+// deadline, a grace to exit, a grace for its process tree to release standard
+// output, and slack for a loaded machine.
+func heldShellLimit(timeout time.Duration) time.Duration {
+	return timeout + 2*TerminationGrace + 5*time.Second
+}
+
+func TestATimedOutModulesDescendantCannotHoldTheShell(t *testing.T) {
+	launcher := install(t, script{linger: "forever", holder: "group"})
+	timeout := 200 * time.Millisecond
+
+	_, err := invokeWithin(t, launcher, Invocation{
+		Namespace: testNamespace, Command: []string{"status"}, Timeout: timeout,
+	}, heldShellLimit(timeout))
+
+	if code := problemCode(t, err); code != "rpc.timed_out" {
+		t.Errorf("problem code is %q, want %q", code, "rpc.timed_out")
+	}
+	pid, ok := holderPID(t, filepath.Dir(launcher.Resolved.ExecutablePath))
+	if !ok {
+		t.Fatal("the module did not start its descendant")
+	}
+	assertProcessEnded(t, pid)
 }
 
 func TestAModuleThatCrashesBeforeAnsweringIsAProcessProblem(t *testing.T) {
