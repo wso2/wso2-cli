@@ -123,9 +123,8 @@ func projectReport(p project, next string) result.Result {
 
 // projectList answers "choreo intg project list".
 //
-// The API returns at most one page of projects for the organization the
-// token names and carries no continuation cursor, so there is nothing further
-// to read.
+// The API pages the organization's projects, so every page is read and the
+// count is of all of them (#347).
 func projectList(command *cobra.Command) module.Handler {
 	return func(ctx context.Context, request module.Request) (result.Result, error) {
 		if err := noArguments(command.Flags().Args(), "Run choreo intg project list."); err != nil {
@@ -135,25 +134,23 @@ func projectList(command *cobra.Command) module.Handler {
 		if err != nil {
 			return result.Result{}, err
 		}
-		var listing struct {
-			Items []project `json:"items"`
-		}
-		if err := client.Get(ctx, "/projects", &listing); err != nil {
+		projects, err := readPages[project](ctx, client, "/projects")
+		if err != nil {
 			return result.Result{}, callFailed(err, "list the projects", request.Context.Endpoint)
 		}
 
 		report := result.New(ProjectsSchema).
-			With("count", "Projects", strconv.Itoa(len(listing.Items))).
+			With("count", "Projects", strconv.Itoa(len(projects))).
 			WithColumn("name", "Name").
 			WithColumn("id", "ID").
 			WithColumn("pipeline", "Pipeline").
 			WithColumn("repository", "Repository").
 			WithColumn("state", "State")
-		for _, p := range listing.Items {
+		for _, p := range projects {
 			report = report.WithRow(p.Name, p.ID, orDash(p.Pipeline), p.repository(), p.state())
 		}
 		next := "Run choreo intg project show <id> to see one project."
-		if len(listing.Items) == 0 {
+		if len(projects) == 0 {
 			next = "This organization has no projects yet. Create one with choreo intg project create <name>."
 		}
 		return report.With(NextField, "Next", next), nil

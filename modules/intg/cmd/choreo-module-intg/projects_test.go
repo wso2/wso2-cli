@@ -328,3 +328,59 @@ func assertProblem(t *testing.T, outcome testkit.Outcome, code string, category 
 			code, category, outcome.Problem.Message)
 	}
 }
+
+// firstProjectPage is a listing that names another page, the way the API
+// answers an organization with more projects than fit one page.
+const firstProjectPage = `{"items":[
+  {"id":"orders","name":"Orders","defaultDeploymentPipelineId":"default"}],
+  "pagination":{"nextCursor":"page-2"}}`
+
+// secondProjectPage is the page the cursor names, which ends the listing.
+const secondProjectPage = `{"items":[
+  {"id":"reports","name":"Reports","defaultDeploymentPipelineId":"default"}],
+  "pagination":{"nextCursor":""}}`
+
+func TestProjectListReadsEveryPage(t *testing.T) {
+	stub := newPlatformStub(t, map[string]stubRoute{
+		"GET /projects?limit=100":               {status: http.StatusOK, body: firstProjectPage},
+		"GET /projects?cursor=page-2&limit=100": {status: http.StatusOK, body: secondProjectPage},
+	})
+
+	outcome := run([]string{"project", "list"}, nil, stub.endpoint(), &testkit.Access{Token: "t"})
+
+	if outcome.Err != nil || outcome.Problem != nil {
+		t.Fatalf("project list failed: %v %v", outcome.Err, outcome.Problem)
+	}
+	if got := field(outcome, "count"); got != "2" {
+		t.Errorf("count = %q, want 2: every page is listed", got)
+	}
+	if len(outcome.Result.Rows) != 2 {
+		t.Fatalf("rows = %+v, want one per project across both pages", outcome.Result.Rows)
+	}
+	if got := outcome.Result.Rows[1].Values[0]; got != "Reports" {
+		t.Errorf("second row = %q, want the second page's project", got)
+	}
+	// The listing asks for a page size, then carries the cursor it was given.
+	want := []string{"GET " + basePath + "/projects", "GET " + basePath + "/projects"}
+	if len(stub.paths) != len(want) {
+		t.Fatalf("the API was called %d times, want 2: %v", len(stub.paths), stub.paths)
+	}
+}
+
+func TestProjectListStopsWhenTheCursorRepeats(t *testing.T) {
+	// A service that answers the same cursor again would otherwise be read
+	// until the page limit ran out.
+	stub := newPlatformStub(t, map[string]stubRoute{
+		"GET /projects?limit=100":               {status: http.StatusOK, body: firstProjectPage},
+		"GET /projects?cursor=page-2&limit=100": {status: http.StatusOK, body: firstProjectPage},
+	})
+
+	outcome := run([]string{"project", "list"}, nil, stub.endpoint(), &testkit.Access{Token: "t"})
+
+	if outcome.Err != nil || outcome.Problem != nil {
+		t.Fatalf("project list failed: %v %v", outcome.Err, outcome.Problem)
+	}
+	if len(stub.paths) != 2 {
+		t.Fatalf("the API was called %d times, want 2: %v", len(stub.paths), stub.paths)
+	}
+}

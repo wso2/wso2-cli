@@ -186,8 +186,8 @@ func buildRun(command *cobra.Command, flags *buildRunFlags) module.Handler {
 
 // buildList answers "choreo intg integration build list <integration>".
 //
-// The API returns at most 20 builds, newest first, with no continuation
-// cursor.
+// The API returns builds newest first, a page at a time, and every page is
+// read (#347).
 func buildList(command *cobra.Command, flags *projectFlag) module.Handler {
 	return func(ctx context.Context, request module.Request) (result.Result, error) {
 		ref, err := exactlyOneArgument(command.Flags().Args(), "name the integration whose builds to list", "choreo intg integration list",
@@ -288,13 +288,11 @@ func buildReport(found build, next string) result.Result {
 
 // listBuilds reads an integration's recent builds, newest first.
 func listBuilds(ctx context.Context, client platform.Client, integrationID, endpoint string) ([]build, error) {
-	var listing struct {
-		Items []build `json:"items"`
-	}
-	if err := client.Get(ctx, buildsPath(integrationID), &listing); err != nil {
+	builds, err := readPages[build](ctx, client, buildsPath(integrationID))
+	if err != nil {
 		return nil, callFailedNaming(err, "list the builds of "+integrationID, endpoint, integrationListRecovery(""))
 	}
-	return listing.Items, nil
+	return builds, nil
 }
 
 // waitForBuild finds the build a request just started and follows it until it
