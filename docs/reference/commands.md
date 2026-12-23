@@ -60,7 +60,7 @@ and how each refusal is reported.
 | `choreo module …` | Deprecated spelling of the `choreo product` family, kept by ADR 0015. It is hidden from help, runs the same subcommand, and names `choreo product` on standard error. |
 | `choreo product install <product>` | Installs the latest compatible stable release of a module, or the latest on the channel `--channel <channel>` names, and records that channel as the one the module follows. |
 | `choreo product install <product>@<version>` | Installs an exact compatible module version. |
-| `choreo product list` | Lists every product the module catalog publishes or this machine has installed, in one table: the installed version or `—`, the channel, and the update available or the version an install would take. When the catalog cannot be reached, it lists the installed products with update `unknown`, warns on standard error that the updates and the installable products are unknown, and exits 0. `-o json` carries `products`, each with `product`, `installed` and `available` (bare versions, empty when there is none), `channel`, `pinned` (the pinned version, when there is one) and `state` (`current`, `updatable`, `pinned`, `not-published`, `not-installed`, or `unknown` when the catalog could not be read), and `catalogReachable`. |
+| `choreo product list` | Lists every product the module catalog publishes or this machine has installed, in one table: the installed version or `—`, the channel, and the update available or the version an install would take. When the catalog cannot be reached, it lists the installed products with update `unknown`, except that an incompatible product still shows `incompatible` and a pinned product still shows `pinned to vX.Y.Z`, warns on standard error that the updates and the installable products are unknown, and exits 0. `-o json` carries `products`, each with `product`, `installed` and `available` (bare versions, empty when there is none), `channel`, `pinned` (the pinned version, when there is one) and `state` (`current`, `updatable`, `incompatible`, `pinned`, `not-published`, `not-installed`, or `unknown` when the catalog could not be read), and `catalogReachable`. When the catalog could not be read, `state` is still `incompatible` or `pinned` for those products. |
 | `choreo product update <product>` | Updates one product module. Naming a module is already an explicit target, so this does not prompt; `--dry-run` still reports what it would do without changing anything. A module the catalog publishes no version of on its followed channel — withdrawn, renamed, or moved to a channel this install no longer follows — is reported by name rather than called current, since the catalog cannot say whether the installed version is current when it does not publish the module at all; this does not change the exit status. |
 | `choreo product update --all` | Built today: updates every installed product module that has a newer version on its followed channel, skipping a pinned one. Being unbounded, it prompts for confirmation before moving anything, unless the catalog says nothing would move, in which case it reports each product's outcome from that one catalog read without asking; `--yes` skips the prompt, `--dry-run` reports what it would do without changing anything, and `--no-input` (or `CHOREO_NO_INPUT`) refuses rather than prompt. Refuses `shell.non_interactive` when it may not prompt and `--yes` was not given — either because `--no-input` or `CHOREO_NO_INPUT` asked that nothing prompt, or because standard input is not a terminal; the refusal names the control that fired and offers the one way out that applies to it, and `shell.conflicting_arguments` for `--yes` with `--dry-run`. A module the catalog publishes no version of on its followed channel — withdrawn, renamed, or moved to a channel this install no longer follows — is reported by name rather than called current, since the catalog cannot say whether the installed version is current when it does not publish the module at all; this does not change the exit status, so a scheduled `--all` run does not start failing the moment one module goes unpublished upstream. |
 | `choreo product remove <product>` | Built today: removes one installed module, leaving configuration and credentials alone. Prompts for confirmation after confirming the module is installed; `--yes` skips the prompt, `--dry-run` reports what it would remove without removing anything, and `--no-input` (or `CHOREO_NO_INPUT`) refuses rather than prompt. Refuses `shell.module_not_installed` before any prompt when the module is not installed, `shell.non_interactive` when it may not prompt and `--yes` was not given — either because `--no-input` or `CHOREO_NO_INPUT` asked that nothing prompt, or because standard input is not a terminal; the refusal names the control that fired and offers the one way out that applies to it, and `shell.conflicting_arguments` for `--yes` with `--dry-run`. |
@@ -663,11 +663,13 @@ $ choreo product list
 PRODUCT     INSTALLED   CHANNEL   UPDATE
 am          v1.2.0      stable    v1.3.0 available
 apim        v0.9.0      stable    current
+legacy      v0.2.0      stable    incompatible
 intg        v0.4.0      —         pinned to v0.4.0
 iam         —           stable    v0.1.0 to install
 
 1 product has an update available. Run choreo product update --all to take it.
 1 product is current.
+1 product is incompatible with this shell and cannot be launched. Run choreo product install <product> to reinstall a compatible version, or update the Choreo CLI.
 1 product is pinned and will not be updated.
 1 product is not installed. Run choreo product install iam to install it.
 ```
@@ -678,6 +680,18 @@ install would follow, and UPDATE the version that install would take. A product
 published only on prerelease names that channel, and the install command
 beneath the table adds `--channel prerelease`, since a plain install follows
 stable.
+
+UPDATE also reports `incompatible` when an installed product cannot be launched
+by this shell, such as `legacy` above. That happens when the receipt fails
+protocol, shell-range, or platform compatibility. If a newer version is
+published on the module's channel but the installed product is incompatible,
+UPDATE shows `vX.Y.Z available (incompatible)` so the availability of the newer
+version remains visible without falsely implying an update is immediately
+runnable. An incompatible product cannot be launched, is counted on its own
+summary line (`N product(s) incompatible with this shell and cannot be launched.
+Run choreo product install <product> to reinstall a compatible version, or
+update the Choreo CLI.`), and prevents the list summary from reporting that
+every installed product is current until a compatible version is installed.
 
 CHANNEL names the channel a module follows for updates; it shows `—` for a
 module installed at an exact version with no channel chosen, such as
