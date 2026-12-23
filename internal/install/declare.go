@@ -35,6 +35,10 @@ import (
 // standard input, which never arrives here. Without a bound that is an install
 // that stops with nothing on screen, so the wait is capped and a module that
 // spends it is treated as one that declares nothing.
+//
+// This bound is coupled to lockDeadline: activation holds the namespace lock
+// while the executable declares itself, so lockDeadline must stay above this
+// timeout. Raising one means raising the other (ADR 0007).
 const declarationTimeout = 10 * time.Second
 
 // declaredTree reports the command tree the freshly installed executable
